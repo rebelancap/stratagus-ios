@@ -4,3 +4,9 @@
 [submodule "wargus-src"]
 	path = wargus-src
 	url = https://github.com/Wargus/wargus.git
+[submodule "third_party/innoextract"]
+	path = third_party/innoextract
+	url = https://github.com/dscharrer/innoextract.git
+[submodule "third_party/xz"]
+	path = third_party/xz
+	url = https://github.com/tukaani-project/xz.git

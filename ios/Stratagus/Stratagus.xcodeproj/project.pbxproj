@@ -15,6 +15,7 @@
 		EA0000000000000000000212 /* native_midi_stubs.c in Sources */ = {isa = PBXBuildFile; fileRef = EA0000000000000000000112 /* native_midi_stubs.c */; };
 		EA0000000000000000000214 /* DataImportViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = EA0000000000000000000114 /* DataImportViewController.m */; };
 		EA0000000000000000000216 /* WartoolBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = EA0000000000000000000116 /* WartoolBridge.mm */; };
+		EA0000000000000000000218 /* InnoextractBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = EA0000000000000000000118 /* InnoextractBridge.mm */; };
 		EA0000000000000000000211 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = EA0000000000000000000111 /* Assets.xcassets */; };
 		EA0000000000000000000213 /* WargusAssets in Resources */ = {isa = PBXBuildFile; fileRef = EA0000000000000000000113 /* WargusAssets */; };
 /* End PBXBuildFile section */
@@ -35,6 +36,8 @@
 		EA0000000000000000000115 /* DataImportViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = DataImportViewController.h; sourceTree = "<group>"; };
 		EA0000000000000000000116 /* WartoolBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = WartoolBridge.mm; sourceTree = "<group>"; };
 		EA0000000000000000000117 /* WartoolBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WartoolBridge.h; sourceTree = "<group>"; };
+		EA0000000000000000000118 /* InnoextractBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = InnoextractBridge.mm; sourceTree = "<group>"; };
+		EA0000000000000000000119 /* InnoextractBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = InnoextractBridge.h; sourceTree = "<group>"; };
 		EA0000000000000000000110 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		EA0000000000000000000111 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		EA0000000000000000000113 /* WargusAssets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = WargusAssets; sourceTree = "<group>"; };
@@ -84,6 +87,8 @@
 				EA0000000000000000000115 /* DataImportViewController.h */,
 				EA0000000000000000000116 /* WartoolBridge.mm */,
 				EA0000000000000000000117 /* WartoolBridge.h */,
+				EA0000000000000000000118 /* InnoextractBridge.mm */,
+				EA0000000000000000000119 /* InnoextractBridge.h */,
 				EA0000000000000000000111 /* Assets.xcassets */,
 				EA0000000000000000000113 /* WargusAssets */,
 				EA0000000000000000000110 /* Info.plist */,
@@ -168,6 +173,7 @@
 				EA0000000000000000000212 /* native_midi_stubs.c in Sources */,
 				EA0000000000000000000214 /* DataImportViewController.m in Sources */,
 				EA0000000000000000000216 /* WartoolBridge.mm in Sources */,
+				EA0000000000000000000218 /* InnoextractBridge.mm in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -278,7 +284,7 @@
 					"$(PROJECT_DIR)/Libraries/$(PLATFORM_NAME)",
 				);
 				MARKETING_VERSION = 0.1;
-				OTHER_LDFLAGS = "-lstratagus_lib -lwartool -lstorm -lSDL2 -lSDL2_image -lSDL2_mixer -lSDL2main -lguisan_lib -llua51 -ltoluapp51 -lvorbisfile -lvorbisenc -lvorbis -logg -lpng16 -lz -lbz2 -lc++ -liconv -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore -framework Metal -framework OpenGLES -framework AudioToolbox -framework CoreAudio -framework AVFoundation -framework GameController -framework CoreHaptics -framework CoreMotion -framework CoreVideo -framework CoreText -framework ImageIO -framework Security -framework CoreBluetooth";
+				OTHER_LDFLAGS = "-lstratagus_lib -lwartool -lstorm -linnoextract -lboost_filesystem -lboost_iostreams -lboost_program_options -lboost_date_time -llzma -lSDL2 -lSDL2_image -lSDL2_mixer -lSDL2main -lguisan_lib -llua51 -ltoluapp51 -lvorbisfile -lvorbisenc -lvorbis -logg -lpng16 -lz -lbz2 -lc++ -liconv -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore -framework Metal -framework OpenGLES -framework AudioToolbox -framework CoreAudio -framework AVFoundation -framework GameController -framework CoreHaptics -framework CoreMotion -framework CoreVideo -framework CoreText -framework ImageIO -framework Security -framework CoreBluetooth";
 				PRODUCT_BUNDLE_IDENTIFIER = com.rebelancap.stratagus;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
@@ -312,7 +318,7 @@
 					"$(PROJECT_DIR)/Libraries/$(PLATFORM_NAME)",
 				);
 				MARKETING_VERSION = 0.1;
-				OTHER_LDFLAGS = "-lstratagus_lib -lwartool -lstorm -lSDL2 -lSDL2_image -lSDL2_mixer -lSDL2main -lguisan_lib -llua51 -ltoluapp51 -lvorbisfile -lvorbisenc -lvorbis -logg -lpng16 -lz -lbz2 -lc++ -liconv -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore -framework Metal -framework OpenGLES -framework AudioToolbox -framework CoreAudio -framework AVFoundation -framework GameController -framework CoreHaptics -framework CoreMotion -framework CoreVideo -framework CoreText -framework ImageIO -framework Security -framework CoreBluetooth";
+				OTHER_LDFLAGS = "-lstratagus_lib -lwartool -lstorm -linnoextract -lboost_filesystem -lboost_iostreams -lboost_program_options -lboost_date_time -llzma -lSDL2 -lSDL2_image -lSDL2_mixer -lSDL2main -lguisan_lib -llua51 -ltoluapp51 -lvorbisfile -lvorbisenc -lvorbis -logg -lpng16 -lz -lbz2 -lc++ -liconv -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore -framework Metal -framework OpenGLES -framework AudioToolbox -framework CoreAudio -framework AVFoundation -framework GameController -framework CoreHaptics -framework CoreMotion -framework CoreVideo -framework CoreText -framework ImageIO -framework Security -framework CoreBluetooth";
 				PRODUCT_BUNDLE_IDENTIFIER = com.rebelancap.stratagus;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;

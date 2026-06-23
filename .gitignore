@@ -4,9 +4,6 @@
 # Prebuilt static libs copied in by scripts/build_ios.sh (regenerated, ~tens of MB)
 /ios/Stratagus/Libraries/
 
-# xz/liblzma source (only needed for the on-device extractor, M5b); fetch as needed
-/third_party/xz/
-
 # ── Xcode / macOS ─────────────────────────────────────────────────
 .DS_Store
 *.xcuserstate

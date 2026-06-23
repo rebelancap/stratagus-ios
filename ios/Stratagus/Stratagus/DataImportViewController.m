@@ -6,6 +6,7 @@
 #import "DataImportViewController.h"
 #import "StratagusDataHelper.h"
 #import "WartoolBridge.h"
+#import "InnoextractBridge.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 @interface DataImportViewController () <UIDocumentPickerDelegate>
@@ -30,10 +31,11 @@
         @"To play, Stratagus needs the original Warcraft II data.\n\n"
         @"1. Put your Warcraft II files where the Files app can see them "
         @"(iCloud Drive, On My iPhone, or a USB drive).\n"
-        @"2. Tap Import below and select the folder that directly contains "
-        @"\u201CInstall.mpq\u201D and the \u201CSupport\u201D folder.\n\n"
-        @"Extraction runs entirely on your device and takes a few minutes. "
-        @"(Intro videos are skipped; music is kept as WAV.)";
+        @"2. Tap Import and pick a folder containing EITHER your GOG installer "
+        @"(the \u201Csetup_*.exe\u201D plus its \u201C.bin\u201D), OR an "
+        @"already-extracted \u201CInstall.mpq\u201D + \u201CSupport\u201D folder.\n\n"
+        @"Everything runs on your device. A GOG installer takes several minutes "
+        @"to unpack. (Intro videos are skipped; music is kept as WAV.)";
 
     self.importButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.importButton setTitle:@"Import Game Data\u2026" forState:UIControlStateNormal];
@@ -108,12 +110,34 @@
     NSString *dst = [StratagusDataHelper dataWargusDirectory];
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self setBusy:YES status:@"Extracting game data\u2026\nThis can take a few minutes."];
-        });
-
         NSString *err = nil;
-        BOOL ok = [WartoolBridge extractFromSourceDir:src toDataDir:dst errorMessage:&err];
+        BOOL ok = YES;
+        NSString *wartoolSrc = src;
+
+        // If the folder holds a GOG installer (setup_*.exe + setup_*.bin), unpack it
+        // with innoextract first, into a temp dir that then feeds the wartool step.
+        NSString *exe = nil, *bin = nil;
+        if ([InnoextractBridge findInstallerInFolder:src exePath:&exe binPath:&bin]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self setBusy:YES status:@"Unpacking the GOG installer\u2026\nThis can take several minutes."];
+            });
+            wartoolSrc = [[StratagusDataHelper documentsDirectory]
+                          stringByAppendingPathComponent:@"_wc2_extract"];
+            [[NSFileManager defaultManager] removeItemAtPath:wartoolSrc error:nil];
+            ok = [InnoextractBridge extractInstallerExe:exe bin:bin toDir:wartoolSrc errorMessage:&err];
+        }
+
+        if (ok) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self setBusy:YES status:@"Extracting game data\u2026\nThis can take a few minutes."];
+            });
+            ok = [WartoolBridge extractFromSourceDir:wartoolSrc toDataDir:dst errorMessage:&err];
+        }
+
+        // Reclaim the ~500 MB innoextract intermediate (Install.mpq etc.) once wartool is done.
+        if (![wartoolSrc isEqualToString:src]) {
+            [[NSFileManager defaultManager] removeItemAtPath:wartoolSrc error:nil];
+        }
 
         if (scoped) { [folder stopAccessingSecurityScopedResource]; }
 

@@ -14,7 +14,6 @@
 #import "GameViewController.h"
 #import "StratagusDataHelper.h"
 #import "DataImportViewController.h"
-#import "WartoolBridge.h"
 #import <SDL2/SDL.h>
 
 // Engine entry point. Declared in engine/src/include/stratagus.h, defined in
@@ -46,40 +45,11 @@ extern int stratagusMain(int argc, char **argv);
           [[NSFileManager defaultManager] contentsOfDirectoryAtPath:docs error:nil]);
 
     if (![StratagusDataHelper hasGameData]) {
-        // TEMP TEST HOOK: if a staged folder Documents/_wc2_src (with Install.mpq)
-        // is present, run extraction headlessly to validate the wartool->engine
-        // path without driving the document picker. Remove before release.
-        NSString *staged = [docs stringByAppendingPathComponent:@"_wc2_src"];
-        NSString *stagedMpq = [staged stringByAppendingPathComponent:@"Install.mpq"];
-        if ([[NSFileManager defaultManager] fileExistsAtPath:stagedMpq]) {
-            [self runHeadlessExtractionFrom:staged];
-            return;
-        }
         [self presentImportUI];
         return;
     }
 
     [self runEngine];
-}
-
-// TEMP TEST HOOK (see startStratagus): headless extraction from a staged folder.
-- (void)runHeadlessExtractionFrom:(NSString *)src {
-    NSLog(@"[STRATAGUS][TEST] headless extraction from %@", src);
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSString *dst = [StratagusDataHelper dataWargusDirectory];
-        NSString *err = nil;
-        NSDate *t0 = [NSDate date];
-        BOOL ok = [WartoolBridge extractFromSourceDir:src toDataDir:dst errorMessage:&err];
-        NSLog(@"[STRATAGUS][TEST] extraction ok=%d (%.0fs) err=%@",
-              ok, -[t0 timeIntervalSinceNow], err);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (ok) {
-                [self runEngine];
-            } else {
-                NSLog(@"[STRATAGUS][TEST] EXTRACTION FAILED: %@", err);
-            }
-        });
-    });
 }
 
 // Show the on-device data importer; when it finishes, launch the engine.

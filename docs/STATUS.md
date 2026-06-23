@@ -36,6 +36,29 @@ Live checklist. Update as milestones land.
       `engine` + `wargus-src` are submodules pinned to clean Wargus upstream; all iOS changes
       are diffs in `patches/`, applied by `build_ios.sh`. Validated by a from-clean rebuild
       that reproduces the working build byte-for-byte. See README + PATCHES.md.
+- [x] **M5b: on-device GOG extraction (build + integration).** A GOG Warcraft II installer
+      (`setup_*.exe` + `.bin`) is unpacked on the phone with no Mac, in-process, via a
+      cross-compiled `innoextract` + Boost subset + liblzma. The importer auto-detects a
+      GOG-installer folder and chains innoextract -> the existing wartool path -> data.Wargus.
+      App builds, links, installs, launches, runs (sim). See PATCHES.md "M5b".
+  - [x] **liblzma** cross-compiles (scripts/build_lzma_ios.sh).
+  - [x] **Boost subset** cross-compiles via a CMake superbuild + ios-cmake (Boost 1.84.0;
+        compiled system/filesystem/iostreams/date_time/program_options + header-only
+        foreach/ptr_container/format). iostreams built WITH zlib+bzip2 (found in the iOS SDK),
+        since innoextract uses `io::zlib_decompressor`/`io::bzip2_decompressor`.
+        scripts/build_boost_ios.sh.
+  - [x] **libinnoextract.a** cross-compiles, `innoextractMain` exported
+        (scripts/build_innoextract_ios.sh + tools/innoextract-ios/{CMakeLists.txt,
+        configure.hpp, release.cpp}). Two source patches: main()->innoextractMain(), and a
+        TARGET_OS_IPHONE no-op for process.cpp's banned `system()` fallback.
+  - [x] **InnoextractBridge.{h,mm}** runs it in-process: stages the installer with the data
+        slice named `<base>-1.bin` (copies the small .exe, symlinks the big .bin), runs
+        innoextract with `-I` filters, validates Install.mpq, hands the output dir to
+        WartoolBridge. Wired into the Xcode project via build/patch_pbxproj.py
+        (+InnoextractBridge.mm in Sources, +`-linnoextract -lboost_* -llzma` in OTHER_LDFLAGS).
+  - [x] **De-risked vs the real GOG installer** (host innoextract): the `.bin` MUST be
+        presented as `<base>-1.bin` (slice naming) or extraction fails; game files extract
+        directly into the output dir (Install.mpq, Support/...) = wartool's expected layout.
 
 ## In progress
 - [ ] **M5a: on-device Warcraft II data extractor** (no Mac needed). User picks
@@ -69,13 +92,15 @@ Live checklist. Update as milestones land.
         videos (no theora), one missing skeleton sound.
   - [ ] Remove TEMP test hooks before release: Documents/_wc2_src staging + the headless
         auto-extract path in GameViewController; setvbuf debug lines are harmless to keep.
-  - [ ] GOG installer (.exe/.bin) currently needs Mac-side innoextract to produce
-        Install.mpq + Support/. True no-Mac GOG support = port innoextract to iOS (see Next).
+  - [x] GOG installer (.exe/.bin) no longer needs a Mac -> solved by M5b (innoextract ported
+        to iOS; the importer unpacks the installer in-process).
 
 ## Next
-- [ ] **M5b: on-device GOG extraction** — port `innoextract` (needs a Boost subset, Q5;
-      liblzma already cross-compiles via `scripts/build_lzma_ios.sh`) so a GOG `.exe`/`.bin`
-      can be unpacked on the phone with no Mac. Then drop the temp `_wc2_src` staging hooks.
+- [ ] **M5b tail**: end-to-end on-device runtime test (document picker -> innoextract ->
+      wartool -> data.Wargus); build OS64 device slices for boost/lzma/innoextract into
+      Libraries/iphoneos/; repo hygiene (pin xz + innoextract as submodules, export
+      patches/innoextract.patch, gitignore the Boost download, wire build_innoextract_ios.sh
+      into the build flow); then drop the temp `_wc2_src` staging hooks.
 - [ ] **Device build + signing**: real-device run; ship an IPA via a GitHub Release
       (Ad-Hoc / fakesign; testers self-sign with AltStore / Sideloadly / TrollStore).
 - [ ] **Q4 desync root-cause** (single-player self-check; disruptive side effects already

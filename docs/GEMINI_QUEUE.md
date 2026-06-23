@@ -125,13 +125,76 @@ Key files: `engine/src/network/network.cpp` (`NetworkSendCommands`, `NetworkExec
 
 ---
 
-## Q5 — Minimal Boost-for-iOS for innoextract (M5b, not yet sent)
+## Q5 — Boost-for-iOS for in-process innoextract (M5b, RESOLVED)
 
-For on-device GoG `.exe`/`.bin` extraction we plan to port `dscharrer/innoextract` like
-wartool. It needs Boost 1.37+ (iostreams/filesystem/program_options subset). Question for
-Gemini: smallest Boost subset + cleanest static-arm64 build under leetal/ios-cmake (b2 vs a
-CMake superbuild vs header-only-where-possible); liblzma is already cross-compiled
-(`scripts/build_lzma_ios.sh`), iconv comes from the iOS SDK.
+**Resolution (option 2 — Boost CMake superbuild via ios-cmake).** Pinned **Boost 1.84.0**
+(the GitHub release tarball, which ships the modular CMakeLists; the archives.boost.io unified
+tarball does NOT), `-DBOOST_INCLUDE_LIBRARIES=` the 5 compiled libs **plus header-only
+`foreach;ptr_container;format`** (the superbuild only installs headers for listed libs + their
+deps), `BUILD_SHARED_LIBS=OFF`, same ios-cmake toolchain. Built clean for both slices. See
+`scripts/build_boost_ios.sh` + PATCHES.md [M5b].
+**Correction to the analysis below:** the claim that innoextract uses *no*
+`boost::iostreams::zlib/bzip2` filters was WRONG — it uses `io::zlib_decompressor` and
+`io::bzip2_decompressor` (the `io::` alias hid them from a naive grep), so Boost.Iostreams had
+to be built **with** zlib+bzip2 (`find_package` resolved them against the iOS SDK), not without.
+`date_time` is effectively header-only (its compiled `.a` is ~empty) but harmless to keep.
+`_DARWIN_C_SOURCE` was needed; `utimensat` is used statically (dynamic path off). No
+`program_options` RTTI/exception issues on arm64.
+
+## Q5 (original write-up) — Boost-for-iOS for in-process innoextract
+
+**Goal.** Port `dscharrer/innoextract` (commit `6e9e34e`, Feb 2025, C++17) to run **in-process**
+on iOS arm64 so a GOG Warcraft II installer (`setup_*.exe` + `.bin`) can be unpacked on the
+phone with no Mac, then fed to our already-working in-process `wartool`. The blocker is Boost:
+we need a small set of **static arm64 Boost libs for iOS** (both the device `iPhoneOS` slice
+and the `arm64 iPhoneSimulator` slice).
+
+**Exactly what innoextract needs (from reading its source, not guessing):**
+- `find_package(Boost REQUIRED COMPONENTS iostreams filesystem date_time system program_options)`
+  — so **5 compiled libs**. Everything else it uses (`range`, `foreach`, `algorithm`,
+  `lexical_cast`, `format`, `ptr_container`, `unordered_map`, `make_shared`, `integer`, ...)
+  is **header-only**.
+- **`iostreams` is used only for the framework** (`file_descriptor_source/sink`,
+  `multichar_input_filter`, `symmetric_filter`, `chain`, `restrict`) — **no
+  `boost::iostreams::zlib/bzip2/lzma` filters anywhere in src/**. innoextract drives
+  zlib + liblzma itself. So Boost.Iostreams can (should) be built **without** zlib/bzip2/lzma
+  support, removing those cross-compile deps entirely.
+- **`program_options` is used in exactly one file** (`cli/main.cpp`). We keep `main()` (renamed
+  to `innoextractMain`, argv fed in-process like wartool), so program_options stays — but it's
+  isolated and a candidate to drop later if it's troublesome.
+- `date_time` is referenced lightly (2 includes, timestamps) — **is it header-only in modern
+  Boost so we can drop it from the compiled set?**
+- innoextract defines `-DBOOST_SYSTEM_DISABLE_THREADS`. iconv/zlib/bzip2 come from the iOS SDK;
+  **liblzma is already cross-compiled** (`scripts/build_lzma_ios.sh`, builds clean).
+
+**Our existing toolchain.** Everything else in this port cross-compiles with **leetal/ios-cmake**
+(`-DPLATFORM=OS64` / `SIMULATORARM64`, `-DDEPLOYMENT_TARGET=15.0`, BITCODE off, no ARC,
+`-G "Unix Makefiles"`, static libs). Host CMake is **4.3.3** (note: CMake 4.x removed the old
+`FindBoost`; innoextract already sets `CMP0167`). Host has Boost 1.90 headers for reference.
+
+**The question.** What's the **least-painful, reproducible** way (single dev, no CI) to produce
+those static arm64 iOS Boost libs for both slices? Compare:
+1. **Boost `b2`** with a hand-written `user-config.jam` (toolset clang/darwin, `target-os=iphone`,
+   `architecture=arm`, per-slice `-isysroot` for iPhoneOS vs iPhoneSimulator, `-arch arm64`,
+   `-mios-version-min`/`-mios-simulator-version-min`, `link=static runtime-link=shared
+   threading=single`, `--with-system/filesystem/iostreams/date_time/program_options`). Want the
+   exact jam + invocation and the known gotchas (sim vs device sysroot in one tree, the
+   `-sNO_COMPRESSION`/`-sNO_ZLIB`/`-sNO_BZIP2`/`-sNO_LZMA` knobs for iostreams, single-arch).
+2. **Boost's own CMake superbuild** (`-DBOOST_INCLUDE_LIBRARIES="system;filesystem;iostreams;
+   date_time;program_options"`, `-DBUILD_SHARED_LIBS=OFF`) driven by **the same ios-cmake
+   toolchain** — most consistent with the rest of our build. Does this cross-compile cleanly for
+   these 5 at Boost 1.88/1.90? Which CMake vars disable iostreams' zlib/bzip2/lzma probing? Any
+   libs that try to run host binaries or need `RUN_TESTS=OFF`?
+3. **Prebuilt Boost-for-iOS** (e.g. Apple-Boost-BuildScript / faithfcomdev) — trustworthy and
+   pinnable, or more trouble than it's worth?
+
+Which do you recommend, with a **pinned Boost version** known-good against innoextract `6e9e34e`
+under CMake 4.x? Plus confirm the small things: can we drop `date_time` (header-only)?; does
+`filesystem` on iOS need `_DARWIN_C_SOURCE` / dynamic `utimensat` (innoextract has
+`USE_DYNAMIC_UTIMENSAT`)?; any `program_options` exception/RTTI issues on iOS arm64?
+
+(Boost source is too big to vendor; plan is a pinned download + build script, source gitignored,
+libs emitted to `build/boost-libs/<slice>/` + a headers dir — same shape as `build_lzma_ios.sh`.)
 
 ---
 

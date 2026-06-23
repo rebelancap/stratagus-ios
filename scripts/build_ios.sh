@@ -95,4 +95,45 @@ for SLICE in "${SLICES[@]}"; do
   ls -1 "$LIBOUT" || true
 done
 
-echo "==> Done. Static libs are under build/ios-libs/<slice>/"
+echo "==> Engine static libs are under build/ios-libs/<slice>/"
+
+# ── On-device data-extractor dependency libs (M5a wartool + M5b innoextract) ──
+# Beyond the engine, the app links Wargus's wartool/StormLib (M5a) and the GOG
+# installer unpacker innoextract + its Boost subset + liblzma (M5b). Build them
+# per slice here so one command produces everything. Set SKIP_EXTRACTOR_DEPS=1
+# to skip (e.g. when iterating on the engine only). Boost is the slow one.
+if [ "${SKIP_EXTRACTOR_DEPS:-0}" != "1" ]; then
+  for SLICE in "${SLICES[@]}"; do
+    echo "============================================================"
+    echo "==> Extractor deps for $SLICE (wartool, lzma, boost, innoextract)"
+    echo "============================================================"
+    bash "$HERE/build_wartool_ios.sh"     "$SLICE"
+    bash "$HERE/build_lzma_ios.sh"        "$SLICE"
+    bash "$HERE/build_boost_ios.sh"       "$SLICE"
+    bash "$HERE/build_innoextract_ios.sh" "$SLICE"
+  done
+fi
+
+# ── Stage every static lib into the Xcode app's Libraries/<sdk>/ ──
+# The app project's LIBRARY_SEARCH_PATHS = $(PROJECT_DIR)/Libraries/$(PLATFORM_NAME),
+# so each slice's libs go into the matching SDK folder (iphonesimulator/iphoneos).
+stage_libs() {
+  slice="$1"; sdk="$2"
+  dst="$ROOT/ios/Stratagus/Libraries/$sdk"
+  echo "==> Staging $slice libs -> ios/Stratagus/Libraries/$sdk/"
+  mkdir -p "$dst"
+  for d in "ios-libs/$slice" "wartool-libs/$slice" "lzma-libs/$slice" \
+           "boost-install/$slice/lib" "innoextract-libs/$slice"; do
+    [ -d "$ROOT/build/$d" ] && cp -f "$ROOT/build/$d/"*.a "$dst/" 2>/dev/null || true
+  done
+  echo "   $(ls -1 "$dst"/*.a 2>/dev/null | wc -l | tr -d ' ') libs staged"
+}
+for SLICE in "${SLICES[@]}"; do
+  case "$SLICE" in
+    SIMULATORARM64|SIMULATOR64) stage_libs "$SLICE" iphonesimulator ;;
+    OS64|OS)                    stage_libs "$SLICE" iphoneos ;;
+    *) echo "==> (slice $SLICE has no known SDK mapping; not staged into Libraries/)" ;;
+  esac
+done
+
+echo "==> Done. All static libs staged into ios/Stratagus/Libraries/ — ready to build the Xcode app."

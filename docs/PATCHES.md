@@ -257,3 +257,78 @@ into `build/wartool-libs/<slice>/{libstorm.a,libwartool.a}`. All patches tagged
 Result: `libstorm.a` (arm64, ~621 KB) + `libwartool.a` (arm64, ~491 KB), `wartoolMain`
 exported, zero residual `system()` references. App links `-lwartool -lstorm -lpng16 -lbz2 -lz`.
 Tradeoffs: no intro videos, WAV (not OGG) music; everything else extracts fully.
+
+## On-device GOG installer extractor (innoextract) — iOS patches  [M5b]
+Goal: unpack a GOG Warcraft II installer (`setup_*.exe` + `.bin`, Inno Setup 5.6.2) on the
+phone with no Mac, in-process, producing a folder that directly contains `Install.mpq` +
+`Support/` — the same input M5a's wartool path consumes. Dependency stack, all
+cross-compiled for iOS via the ios-cmake toolchain:
+
+1. **liblzma** (`third_party/xz`, `scripts/build_lzma_ios.sh`) → `liblzma.a`. innoextract's
+   `stream/lzma.cpp` calls liblzma directly (not via Boost.Iostreams).
+2. **Boost subset** (`scripts/build_boost_ios.sh`) — the hard part (Q5). Approach: the
+   official **Boost 1.84.0 CMake superbuild** (GitHub release `boost-1.84.0.tar.gz`, which
+   ships the modular `CMakeLists.txt`; the archives.boost.io unified tarball does NOT) driven
+   by ios-cmake. `BOOST_INCLUDE_LIBRARIES = system;filesystem;iostreams;date_time;
+   program_options;foreach;ptr_container;format`. Gotchas, each cost a rebuild:
+   - The superbuild installs headers only for the libraries listed **and their deps**, so the
+     header-only libs innoextract uses directly (`foreach`, `ptr_container`, `format`) had to
+     be added explicitly or their headers were missing.
+   - innoextract uses `io::zlib_decompressor` / `io::bzip2_decompressor` (aliased
+     `boost::iostreams`), so iostreams must be built **with** zlib+bzip2
+     (`-DBOOST_IOSTREAMS_ENABLE_ZLIB=ON -DBOOST_IOSTREAMS_ENABLE_BZIP2=ON`); Boost's
+     `find_package(ZLIB/BZip2)` resolves them against the iOS SDK (libz 1.2.12, libbz2 1.0.8).
+     LZMA/ZSTD stay OFF.
+   - CXX flags `-DBOOST_SYSTEM_DISABLE_THREADS -D_DARWIN_C_SOURCE`. `boost::system` is
+     header-only here (no `.a`, expected). Produces libboost_{filesystem,iostreams,
+     program_options,date_time}.a + headers.
+3. **libinnoextract.a** (`third_party/innoextract` @ 6e9e34e, `scripts/build_innoextract_ios.sh`
+   + `tools/innoextract-ios/`). The tool dir hand-authors what upstream CMake would generate:
+   - `configure.hpp` — all `INNOEXTRACT_HAVE_*` set for a fixed iOS target (utimensat, timegm,
+     gmtime_r, builtin_bswap, lzma, iconv, decryption = 1; win32/builtin charset conv and the
+     glibc `bswap_NN` = 0). **All process/spawn flags (posix_spawnp/fork/execvp/waitpid/
+     environ) = 0** — iOS forbids spawning and we only extract files.
+   - `release.cpp` — fixed version strings (only used by `--version`, which we never call).
+   - `CMakeLists.txt` — globs `src/*.cpp` minus `cli/debug.cpp` (DEBUG), `util/windows.cpp`
+     (WIN32), `util/test.cpp` (unit-test); include dirs innoextract `src/`, the configure.hpp
+     dir, the Boost headers, the lzma API headers. Static lib → only needs dep *headers* to
+     compile; Boost/lzma/iconv/z/bz2 link into the app.
+   Two source patches (tagged `[stratagus-ios patch]`, to be exported to
+   `patches/innoextract.patch`):
+   - `src/cli/main.cpp`: `int main()` → `int innoextractMain(int,char**)` so the app drives it
+     in-process (mangled `__Z15innoextractMainiPPc`), same pattern as wartoolMain.
+   - `src/util/process.cpp`: its `run_executable` spawn-ladder falls through to a banned
+     `std::system()` when all spawn flags are 0; added `#include <TargetConditionals.h>` and an
+     `#elif defined(__APPLE__) && TARGET_OS_IPHONE` branch that no-ops (return -1). Never
+     reached during extraction anyway.
+   Safe in-process: `innoextractMain` wraps `process_file` in try/catch and **returns** exit
+   codes (never `exit()`); the lone `std::terminate()` (extract.cpp) is an unreachable
+   "should never happen" `boost::bad_pointer` guard.
+4. **InnoextractBridge.{h,mm}** (Obj-C++, app side) — `extractInstallerExe:bin:toDir:`:
+   stages a temp dir (copies the small `.exe`; **symlinks** the ~700 MB `.bin` as
+   `<exe-base>-1.bin`, falling back to a copy if the sandbox refuses the symlink), runs
+   `innoextractMain` with `-e -d <out> -m -I Install.mpq -I War2Dat.mpq -I War2Patch.mpq
+   -I Support <exe>`, catches `std::exception`, validates `Install.mpq` exists.
+   `findInstallerInFolder:` locates the `.exe`+`.bin` in a picked folder.
+   `DataImportViewController` auto-detects a GOG-installer folder, runs the bridge into
+   `Documents/_wc2_extract`, then the existing `WartoolBridge`, then deletes the intermediate.
+5. **Xcode wiring** (`build/patch_pbxproj.py`, idempotent with asserts): adds
+   `InnoextractBridge.mm` to Sources and appends
+   `-linnoextract -lboost_filesystem -lboost_iostreams -lboost_program_options
+   -lboost_date_time -llzma` to both OTHER_LDFLAGS (after `-lstorm`; `-liconv -lz -lbz2`
+   already present for wartool). Libs staged into `ios/Stratagus/Libraries/<sdk>/`.
+
+**De-risking findings** (host innoextract 1.9 vs the real `setup_warcraft_ii_2.02_v5_*`):
+- **Slice naming is mandatory**: innoextract derives the data slice from the `.exe` base as
+  `<base>-1.bin`. The GOG download names it `<base>.bin`; listing works (file table lives in
+  the `.exe`) but **extraction fails** ("…bin is not part of the installer" /
+  `directory_iterator: No such file`) until the slice is presented as `-1.bin`. The bridge
+  handles this in staging.
+- **Layout**: game files extract **directly** into `--output-dir` (no `app/` prefix):
+  `<out>/Install.mpq`, `<out>/Support/TOMES/…`. So the innoextract output dir is handed
+  straight to wartool, which detects BNE via `Support/TOMES/TOME.1` and reads `Install.mpq`.
+
+Result: `libinnoextract.a` (arm64, ~1.7 MB, `innoextractMain` exported) + the Boost/lzma
+libs link cleanly into the app; it builds, installs, launches, and runs in the simulator with
+the GOG path wired end-to-end. Remaining: on-device runtime test, OS64 device slices, and
+repo hygiene (submodule-pin xz + innoextract, export `patches/innoextract.patch`).

@@ -34,8 +34,7 @@ scripts/build_ios.sh SIMULATORARM64     # applies patches, cross-compiles engine
 
 ## Game data
 
-Bring your own Warcraft II data (GOG/CD installer). Blizzard assets are **not** included
-and must never be committed.
+Bring your own Warcraft II data (GOG/CD installer).
 
 ## Updating upstream
 

@@ -23,5 +23,6 @@ rc=0
 apply_one "engine"             "engine.patch"        || rc=1
 apply_one "engine/third-party" "third-party.patch"   || rc=1
 apply_one "wargus-src"         "wargus-src.patch"    || rc=1
+apply_one "third_party/innoextract" "innoextract.patch" || rc=1
 [ "$rc" -eq 0 ] && echo "[apply] all patches applied" || echo "[apply] FAILED"
 exit "$rc"
