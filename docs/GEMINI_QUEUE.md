@@ -132,3 +132,25 @@ wartool. It needs Boost 1.37+ (iostreams/filesystem/program_options subset). Que
 Gemini: smallest Boost subset + cleanest static-arm64 build under leetal/ios-cmake (b2 vs a
 CMake superbuild vs header-only-where-possible); liblzma is already cross-compiled
 (`scripts/build_lzma_ios.sh`), iconv comes from the iOS SDK.
+
+---
+
+## Q6 — iOS multiplayer: long freeze on "Join", and is the lobby server alive? (resolved)
+
+**Asked.** On iOS, entering the online multiplayer lobby froze the app for 1-2 minutes before
+failing. Is this an iOS/arm64 networking bug, and is the Stratagus metaserver still up?
+
+**Findings (Gemini + Stratagus Discord).**
+- The freeze was **ours**: `NetConnectTCP` (net_lowlevel.cpp) did a **blocking** `connect()`
+  on the main thread, and `online_service.cpp` looped 30x over it assuming a non-blocking
+  socket. Against an unreachable host that's a full ~1-2 min SYN timeout with the UI frozen.
+  Fixed with a non-blocking + `select()`-bounded (3 s) connect — see PATCHES.md item 17.
+- The lobby server itself, `network.stratagus.de:6112` (the `OnlineServer` default in
+  `wargus-src/scripts/stratagus.lua`), is **down server-side** — port 6112 refused from
+  multiple networks. Confirmed canonical-and-down via the Stratagus Discord; Gemini concurred
+  there is **no active public alternative** metaserver, and that Wargus multiplayer in practice
+  is **direct-IP / LAN** (`Multiplayer -> Join -> <IP>`).
+
+**Resolution.** Closed. Nothing more to do on the client beyond the non-blocking connect. The
+online lobby stays unusable until/unless upstream restores the metaserver; direct-IP MP works
+today. Could later expose a way to repoint `OnlineServer` if a community server appears.

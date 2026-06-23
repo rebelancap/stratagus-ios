@@ -21,6 +21,21 @@ Live checklist. Update as milestones land.
       adopts the iOS-27 scene lifecycle and calls stratagusMain(). Verified launching on a
       booted iPhone 15 Pro sim: scene comes up, GameViewController runs, data-gate alert shows.
       The iOS-27 window-graft bridge (iOS_GraftSDLWindow) is wired engine<->shell.
+- [x] **M4: touch controls** (engine-side, `STRATAGUS_TOUCH_INPUT`). Tap = left-click,
+      double-tap = select-type, drag = box-select, long-press / two-finger tap = right-click,
+      two-finger drag = pan, three-finger tap = Esc. See CONTROLS.md.
+- [x] **On-screen keyboard**: auto show/hide on field focus, **Done**-button + Return dismiss,
+      and **auto-lift** (focused field rises above the keyboard via `SDL_SetTextInputRect`).
+- [x] **Single-player is fully playable** on real WC2 data — skirmish + campaign, load/save
+      (saves visible in the Files app), audio (WAV). Verified in the simulator.
+- [x] **App icon** wired (1024px master -> `actool` AppIcon set, `CFBundleIconName=AppIcon`).
+- [x] **Multiplayer connect made non-blocking** (bounded ~3 s `select()` connect; ends the
+      1-2 min freeze). The online lobby's metaserver `network.stratagus.de:6112` is **down
+      server-side upstream**; **direct-IP / LAN still works**. See PATCHES.md 17 / Q6.
+- [x] **Repo restructured to a single patch-based repo** (`rebelancap/stratagus-ios`):
+      `engine` + `wargus-src` are submodules pinned to clean Wargus upstream; all iOS changes
+      are diffs in `patches/`, applied by `build_ios.sh`. Validated by a from-clean rebuild
+      that reproduces the working build byte-for-byte. See README + PATCHES.md.
 
 ## In progress
 - [ ] **M5a: on-device Warcraft II data extractor** (no Mac needed). User picks
@@ -58,9 +73,15 @@ Live checklist. Update as milestones land.
         Install.mpq + Support/. True no-Mac GOG support = port innoextract to iOS (see Next).
 
 ## Next
-- [ ] M4: core touch controls (tap-select, box-select, command bar, map scroll).
-- [ ] M5: device build + signing; game-data import; freeware WC2 demo end-to-end.
-- [ ] M6: polish (right-click semantics, key bar, save/load, audio, intro-video decision).
+- [ ] **M5b: on-device GOG extraction** — port `innoextract` (needs a Boost subset, Q5;
+      liblzma already cross-compiles via `scripts/build_lzma_ios.sh`) so a GOG `.exe`/`.bin`
+      can be unpacked on the phone with no Mac. Then drop the temp `_wc2_src` staging hooks.
+- [ ] **Device build + signing**: real-device run; ship an IPA via a GitHub Release
+      (Ad-Hoc / fakesign; testers self-sign with AltStore / Sideloadly / TrollStore).
+- [ ] **Q4 desync root-cause** (single-player self-check; disruptive side effects already
+      gated to network-only). Open — see GEMINI_QUEUE.md.
+- [ ] **M6 polish**: on-screen command/hotkey bar, group buttons, magnifier loupe, haptics;
+      verify long-press / three-finger on a real device.
 
 ## Known issues / watch-list
 - Vendored SDL/media under ios-cmake was the main break point; cleared via the patch series

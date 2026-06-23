@@ -1,14 +1,26 @@
-# Engine patches (stratagus-ios fork deltas)
+# Engine patches (stratagus-ios deltas)
 
-All edits to the `engine/` submodule and its `third-party/` submodule, made to enable the
-iOS cross-compile. Each is marked in-source with a `[stratagus-ios patch]` comment so they
-are greppable:
+All iOS changes to the upstream submodules live as diffs in **`patches/`** and are applied
+onto clean, pinned Wargus checkouts at build time (`scripts/build_ios.sh` calls
+`scripts/apply_patches.sh`, which `git apply --3way`s each patch). The submodules themselves
+stay parked on untouched upstream commits:
+
+| submodule            | patch                       | pinned upstream                |
+|----------------------|-----------------------------|--------------------------------|
+| `engine`             | `patches/engine.patch`      | Wargus/stratagus `3d87c93`     |
+| `engine/third-party` | `patches/third-party.patch` | Wargus/dependencies `58de69c`  |
+| `wargus-src`         | `patches/wargus-src.patch`  | Wargus/wargus `c7fba69`        |
+
+After editing C++ in a submodule, run `scripts/export_patches.sh` to regenerate the patch
+files from the working trees. To bump upstream: checkout a newer commit in the submodule,
+rebuild (patches re-apply), resolve any conflicts, re-export. Each edit is also tagged
+in-source with a `[stratagus-ios patch]` comment, so it stays greppable:
 
 ```
 grep -rn "stratagus-ios patch" engine
 ```
 
-These should eventually be extracted into a proper patch series / branch. Summary:
+Summary of the deltas:
 
 ## engine/CMakeLists.txt
 1. **Gate optional vendored media libs** behind their `WITH_*` flags. bzip2/mng/theora use
@@ -127,6 +139,15 @@ These should eventually be extracted into a proper patch series / branch. Summar
       links without the engine), routing both Done and Return through the same poll path. The
       old `SDL_HINT_RETURN_KEY_HIDES_IME` approach was dropped (it called `SDL_StopTextInput`
       directly, fighting the poll and breaking cross-field re-show).
+    - **Keyboard auto-lift (the field follows above the keyboard).** Showing the keyboard
+      alone doesn't move the view, so a field in the lower half of the screen stayed hidden
+      behind it. Before each `SDL_StartTextInput()`, the poll now computes the focused
+      widget's absolute screen rect (summing `getX()/getY()` up the gcn parent chain), maps it
+      to window points via `SDL_RenderLogicalToWindow`, and hands it to `SDL_SetTextInputRect()`.
+      SDL's UIKit `updateKeyboard` then slides the SDL view up just enough to keep that rect
+      visible above the keyboard and restores it on dismiss. The engine simply never fed this
+      standard SDL hook before; no app-side scroll logic is needed. Verified on the lowest
+      fields (e.g. the save-game name field).
     - **Build note:** SDL2 is a CMake `ExternalProject` (`vendored_sdl`); editing the `.m`
       then `cmake --build .../SDL2/src/SDL2-build` fails with "Wrong SDL_config.h" because
       the project's INSTALL step copied the *template* `SDL_config.h` over the generated one.
@@ -148,6 +169,27 @@ These should eventually be extracted into a proper patch series / branch. Summar
     machine (queued hash and local sample are written from the same variable in the same
     call; serialize/deserialize is symmetric) — root-cause is **open**, see GEMINI_QUEUE.md Q4.
 
+## engine/src/network/net_lowlevel.cpp + online_service.cpp (multiplayer connect timeout)
+17. **Non-blocking, bounded TCP connect (kills the multi-minute UI freeze).** Joining the
+    online lobby calls `NetConnectTCP`, which used a **blocking** BSD `connect()` on the main
+    thread; against an unreachable metaserver that hangs ~1-2 min (full SYN timeout) with the
+    whole app frozen. `NetConnectTCP` now sets the socket non-blocking, issues `connect()`,
+    `select()`s with a `kConnectTimeoutMs = 3000` cap (checking `SO_ERROR`), then restores
+    blocking mode on success — handled for both POSIX and Winsock. In `online_service.cpp` the
+    connect site `Close()`s the socket on failure and drops `retries` 30 -> 1 (the old loop
+    assumed a non-blocking socket it never actually had). A refused port now fails in ~150 ms,
+    a dropped SYN in <=6 s, and a reachable server connects normally. Tagged
+    `[stratagus-ios patch]`.
+
+    **Context (not a defect in this port).** The canonical metaserver
+    `network.stratagus.de:6112` — the `OnlineServer` default in
+    `wargus-src/scripts/stratagus.lua` — is **down server-side** (port 6112 refused; confirmed
+    via the Stratagus Discord and cross-checked with Gemini, no active public alternative). So
+    the online *lobby* is unusable until upstream restores it, but **direct-IP / LAN
+    multiplayer still works** (Multiplayer -> Join -> enter an IP, the engine's
+    `NetworkSetupServerAddress` path). This patch only makes the failure fast and non-blocking
+    instead of a long hang. See GEMINI_QUEUE.md Q6.
+
 ## iOS app shell (ios/Stratagus) — link-time notes (not engine patches)
 - **Link everything via build settings**, not per-file PBX entries:
   `LIBRARY_SEARCH_PATHS = $(PROJECT_DIR)/Libraries/$(PLATFORM_NAME)` (folders named
@@ -163,6 +205,9 @@ These should eventually be extracted into a proper patch series / branch. Summar
   GameController, CoreHaptics, CoreMotion, CoreVideo, CoreText, ImageIO, Security and
   CoreBluetooth — all linked via OTHER_LDFLAGS.
 - Code signing disabled for the simulator slice (revisit for device at M5).
+- **App icon**: `ios/Stratagus/Stratagus/Assets.xcassets/AppIcon.appiconset` — a 1024px
+  master (`icon-1024.png`) that `actool` compiles into the AppIcon set
+  (`CFBundleIconName=AppIcon`); shows on the home screen / task switcher.
 
 ## Build-script choices (scripts/build_ios.sh) — not engine patches, but related
 - Use the **Unix Makefiles** generator, NOT `-G Xcode`. The Xcode generator is multi-config

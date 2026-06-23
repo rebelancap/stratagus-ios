@@ -86,6 +86,13 @@ focused field so it doesn't immediately pop back up. Moving focus to another wid
 the latch, so the next field still gets a keyboard. (Known minor limitation: re-tapping the
 *same* field after dismissing it won't re-show the keyboard until focus changes.)
 
+*Field auto-lift (the field rises above the keyboard).* A field low on the screen (the Save
+row, the save-game name) would sit behind the keyboard. Before showing it, the poll feeds the
+focused widget's screen rect to `SDL_SetTextInputRect()`, so SDL slides the whole game view up
+just enough to keep that field visible and drops it back on dismiss. Works even for the lowest
+fields — no app-side scrolling, just the standard SDL hook the engine had never fed (PATCHES.md
+item 15).
+
 **Simulator vs device (important).** The iOS Simulator delivers a Mac mouse click as a
 `UITouchTypeIndirectPointer` = a **real SDL mouse event** (`which=0`), *not* an `SDL_FINGER*`
 event — so single mouse clicks never reach our finger handler. Only the Option-key multitouch
