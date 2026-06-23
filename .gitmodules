@@ -1,0 +1,6 @@
+[submodule "engine"]
+	path = engine
+	url = https://github.com/Wargus/stratagus.git
+[submodule "wargus-src"]
+	path = wargus-src
+	url = https://github.com/Wargus/wargus.git

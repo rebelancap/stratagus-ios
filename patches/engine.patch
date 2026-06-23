@@ -1,0 +1,791 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 9ba6081..1e867c7 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -660,10 +660,20 @@ endif()
+ if(BUILD_VENDORED_MEDIA_LIBS)
+ 	vendored_zlib()
+ 	vendored_png()
+-	vendored_bzip2()
+-	vendored_mng()
++	# [stratagus-ios patch] Only build the OPTIONAL vendored media libs when their
++	# WITH_* flag is enabled. bzip2/mng/theora use desktop-only build steps (plain
++	# Makefiles / host assumptions) that do not cross-compile to iOS. Pass
++	# -DWITH_BZIP2=OFF -DWITH_MNG=OFF -DWITH_THEORA=OFF for a minimal iOS engine.
++	if(WITH_BZIP2)
++		vendored_bzip2()
++	endif()
++	if(WITH_MNG)
++		vendored_mng()
++	endif()
+ 	vendored_oggvorbis()
+-	vendored_theora()
++	if(WITH_THEORA)
++		vendored_theora()
++	endif()
+ else()
+ 	find_package(PNG REQUIRED)
+ 	find_package(ZLIB REQUIRED)
+@@ -888,8 +898,15 @@ endif()
+ # TODO: Add support for other compilers
+ 
+ check_type_size(errno_t ERRNOT)
+-check_function_exists("strcpy_s" HAVE_STRCPYS)
+-check_function_exists("strncpy_s" HAVE_STRNCPYS)
++# [stratagus-ios patch] Use check_symbol_exists (not check_function_exists) for the
++# C11 Annex K bounds-checked functions. check_function_exists only links a dummy
++# prototype and gives FALSE POSITIVES on Apple platforms (the Darwin linker resolves
++# the bare symbol), but Apple's <string.h> does NOT declare strcpy_s/strncpy_s, so
++# the engine code then fails with 'undeclared identifier'. check_symbol_exists
++# includes <string.h> and matches how the code actually compiles. This mirrors the
++# existing strcat_s check just below.
++check_symbol_exists("strcpy_s" "string.h" HAVE_STRCPYS)
++check_symbol_exists("strncpy_s" "string.h" HAVE_STRNCPYS)
+ check_function_exists("strnlen" HAVE_STRNLEN)
+ check_function_exists("getopt" HAVE_GETOPT)
+ 
+@@ -1228,11 +1245,19 @@ endif()
+ if(BUILD_VENDORED_MEDIA_LIBS)
+ 	add_dependencies(stratagus_lib zlib)
+ 	add_dependencies(stratagus_lib png)
+-	add_dependencies(stratagus_lib bzip2)
+-	add_dependencies(stratagus_lib mng)
++	# [stratagus-ios patch] optional libs may be disabled for the iOS build, so
++	# only depend on them if their vendored target was actually created.
++	if(TARGET bzip2)
++		add_dependencies(stratagus_lib bzip2)
++	endif()
++	if(TARGET mng)
++		add_dependencies(stratagus_lib mng)
++	endif()
+ 	add_dependencies(stratagus_lib ogg)
+ 	add_dependencies(stratagus_lib vorbis)
+-	add_dependencies(stratagus_lib theora)
++	if(TARGET theora)
++		add_dependencies(stratagus_lib theora)
++	endif()
+ endif()
+ 
+ ########### next target ###############
+diff --git a/gameheaders/stratagus-gameutils.h b/gameheaders/stratagus-gameutils.h
+index 1b815bb..cd81ece 100644
+--- a/gameheaders/stratagus-gameutils.h
++++ b/gameheaders/stratagus-gameutils.h
+@@ -31,6 +31,7 @@ stratagus-game-launcher.h - Stratagus Game Launcher
+ 
+ #if __APPLE__
+ # define USE_MAC
++# include <TargetConditionals.h>   // [stratagus-ios patch] for TARGET_OS_IPHONE guards below
+ #endif
+ 
+ #if (defined(_MSC_VER) || defined(_WIN32) || defined(_WIN64)) && !defined(WIN32)
+@@ -107,7 +108,16 @@ namespace fs = std::experimental::filesystem;
+ error "Missing the <filesystem> header."
+ #endif
+ 
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++// [stratagus-ios patch] tinyfiledialogs is desktop-only; on iOS error() throws instead.
++// That header also defined SLASH (the path separator), so define it here.
++# include <stdexcept>
++# ifndef SLASH
++#  define SLASH "/"
++# endif
++#else
+ #include "stratagus-tinyfiledialogs.h"
++#endif
+ 
+ #ifdef WIN32
+ # define BUFF_SIZE MAX_PATH
+@@ -117,8 +127,15 @@ error "Missing the <filesystem> header."
+ 
+ [[noreturn]] inline void error(const char *title, const char *text)
+ {
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++	// [stratagus-ios patch] no desktop dialogs, and we must not exit the host app;
++	// throw so the in-process extractor wrapper can recover and report the failure.
++	fprintf(stderr, "wartool error: %s: %s\n", title, text);
++	throw std::runtime_error(std::string(title) + ": " + text);
++#else
+ 	tinyfd_messageBox(title, text, "ok", "error", 1);
+ 	exit(-1);
++#endif
+ }
+ 
+ inline void mkdir_p(const fs::path& path)
+diff --git a/src/include/widgets.h b/src/include/widgets.h
+index 1a936ce..0eab5dd 100644
+--- a/src/include/widgets.h
++++ b/src/include/widgets.h
+@@ -40,6 +40,8 @@
+ #include <guisan/mouselistener.hpp>
+ 
+ extern bool GuichanActive;
++extern std::unique_ptr<gcn::Gui> Gui; // [stratagus-ios patch] needed to poll the
++                                     // focused widget (iOS soft-keyboard toggle)
+ 
+ void initGuichan();
+ void freeGuichan();
+diff --git a/src/network/net_lowlevel.cpp b/src/network/net_lowlevel.cpp
+index c1b0391..e4e3658 100644
+--- a/src/network/net_lowlevel.cpp
++++ b/src/network/net_lowlevel.cpp
+@@ -391,10 +391,63 @@ int NetConnectTCP(Socket sockfd, unsigned long addr, int port)
+ 	sa.sin_family = AF_INET;
+ 	sa.sin_port = htons(port);
+ 
+-	if (connect(sockfd, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
++	// [stratagus-ios] Non-blocking connect with a bounded timeout. A plain blocking
++	// connect() on the main thread freezes the whole app for the OS connect timeout
++	// (~75s) whenever the peer silently drops our SYN (e.g. a metaserver that is
++	// down). With a non-blocking connect + select() we fail in a single round-trip
++	// when the port is actively refused, and after at most kConnectTimeoutMs when
++	// packets are dropped, so the UI stays responsive and the error surfaces fast.
++	constexpr int kConnectTimeoutMs = 3000;
++
++	NetSetNonBlocking(sockfd);
++
++	bool connected = false;
++	if (connect(sockfd, (struct sockaddr *)&sa, sizeof(sa)) == 0) {
++		connected = true; // completed immediately (e.g. loopback)
++	} else {
++#ifdef USE_WINSOCK
++		const int err = WSAGetLastError();
++		const bool inProgress = (err == WSAEWOULDBLOCK || err == WSAEINPROGRESS);
++#else
++		const bool inProgress = (errno == EINPROGRESS || errno == EWOULDBLOCK);
++#endif
++		if (inProgress) {
++			fd_set wfds;
++			FD_ZERO(&wfds);
++			FD_SET(sockfd, &wfds);
++			struct timeval tv;
++			tv.tv_sec = kConnectTimeoutMs / 1000;
++			tv.tv_usec = (kConnectTimeoutMs % 1000) * 1000;
++			if (select(sockfd + 1, nullptr, &wfds, nullptr, &tv) > 0 && FD_ISSET(sockfd, &wfds)) {
++				int soErr = 0;
++				socklen_t soLen = sizeof(soErr);
++				if (getsockopt(sockfd, SOL_SOCKET, SO_ERROR, (recvbuftype)&soErr, &soLen) == 0
++				    && soErr == 0) {
++					connected = true;
++				}
++			}
++		}
++	}
++
++	if (!connected) {
+ 		ErrorPrint("connect to %d.%d.%d.%d:%d failed\n", NIPQUAD(ntohl(addr)), port);
+ 		return -1;
+ 	}
++
++	// Restore blocking mode: the rest of the engine (and the BNCS reader, which
++	// gates reads with HasDataToRead()) expects blocking send/recv semantics.
++#ifdef USE_WINSOCK
++	{
++		unsigned long blockingOpt = 0;
++		ioctlsocket(sockfd, FIONBIO, &blockingOpt);
++	}
++#else
++	{
++		const int flags = fcntl(sockfd, F_GETFL, 0);
++		fcntl(sockfd, F_SETFL, flags & ~O_NONBLOCK);
++	}
++#endif
++
+ 	return sockfd;
+ }
+ 
+diff --git a/src/network/network.cpp b/src/network/network.cpp
+index 9d8a9cf..c844cc4 100644
+--- a/src/network/network.cpp
++++ b/src/network/network.cpp
+@@ -961,24 +961,42 @@ static void NetworkExecCommand_Sync(const CNetworkCommandQueue &ncq, int player)
+ 	const unsigned int localHash = NetworkSyncHashs[gameNetCycle & 0xFF];
+ 	const unsigned long sampledCycle = NetworkSyncCycles[gameNetCycle & 0xFF];
+ 
++	// [stratagus-ios patch] The command-queue/sync machinery also runs in single
++	// player (the engine reuses it for replay determinism). A hash/seed mismatch
++	// there is NOT a multiplayer desync -- there is no peer to diverge from -- so it
++	// must not pause the game, show the "Network out of sync" banner, or autosave a
++	// desync_savegame_*.sav. We keep DETECTING the mismatch and LOGGING it (so the
++	// underlying nondeterminism can still be diagnosed and fixed), but gate the
++	// disruptive, multiplayer-only side effects (banner, pause, autosave, per-cycle
++	// debug spam) behind IsNetworkGame().
+ 	if (syncSeed != localSeed || syncHash != localHash) {
+-		// if it wasn't already, force enable debug output right now. maybe we get lucky ...
+-		EnableDebugPrint = true;
+-		EnableUnitDebug = true;
++		if (IsNetworkGame()) {
++			// if it wasn't already, force enable debug output right now. maybe we get lucky ...
++			EnableDebugPrint = true;
++			EnableUnitDebug = true;
++		}
+ 		if (NetworkGameInSync || (gameNetCycle % (CYCLES_PER_SECOND * 5)) == 0) {
+-			// only print this message circa every 5 seconds...
+-			SetMessage("%s", _("Network out of sync"));
+ 			NetworkGameInSync = false;
+-			SetGamePaused(true);
+-
+-			time_t now;
+-			time(&now);
+-			std::string savefile = "desync_savegame_";
+-			savefile += std::to_string(ThisPlayer->Index);
+-			savefile += "_";
+-			savefile += std::to_string((intmax_t)now);
+-			savefile += ".sav";
+-			SaveGame(savefile);
++			if (IsNetworkGame()) {
++				// real multiplayer desync: warn the player, pause, and snapshot the
++				// game for debugging (~once every 5 seconds).
++				SetMessage("%s", _("Network out of sync"));
++				SetGamePaused(true);
++
++				time_t now;
++				time(&now);
++				std::string savefile = "desync_savegame_";
++				savefile += std::to_string(ThisPlayer->Index);
++				savefile += "_";
++				savefile += std::to_string((intmax_t)now);
++				savefile += ".sav";
++				SaveGame(savefile);
++			} else {
++				// single player: diagnostic log only; never disturb the player.
++				ErrorPrint("[single-player sync] hash/seed mismatch at cycle %lu "
++				           "(diagnostic only; game not paused, no autosave)\n",
++				           gameNetCycle);
++			}
+ 		}
+ 		if (!NetworkFirstDesyncGameCycle) {
+ 			NetworkFirstDesyncGameCycle = gameNetCycle;
+@@ -995,19 +1013,21 @@ static void NetworkExecCommand_Sync(const CNetworkCommandQueue &ncq, int player)
+ 			           CNetworkParameter::Instance.gameCyclesPerUpdate);
+ 			DumpSyncDebugCycleHistory(sampledCycle, syncSeed, localSeed, syncHash, localHash);
+ 		}
+-		ErrorPrint("\nNetwork out of sync seed: %X!=%X , hash: %X!=%X "
+-		           "Cycle %lu sampled-after-cycle %lu first-desync-cycle %lu "
+-		           "first-sampled-after-cycle %lu player %d (%s)\n\n",
+-		           syncSeed,
+-		           localSeed,
+-		           syncHash,
+-		           localHash,
+-		           GameCycle,
+-		           sampledCycle,
+-		           NetworkFirstDesyncGameCycle,
+-		           NetworkFirstDesyncSampleCycle,
+-		           player,
+-		           Players[player].Name.c_str());
++		if (IsNetworkGame()) {
++			ErrorPrint("\nNetwork out of sync seed: %X!=%X , hash: %X!=%X "
++			           "Cycle %lu sampled-after-cycle %lu first-desync-cycle %lu "
++			           "first-sampled-after-cycle %lu player %d (%s)\n\n",
++			           syncSeed,
++			           localSeed,
++			           syncHash,
++			           localHash,
++			           GameCycle,
++			           sampledCycle,
++			           NetworkFirstDesyncGameCycle,
++			           NetworkFirstDesyncSampleCycle,
++			           player,
++			           Players[player].Name.c_str());
++		}
+ 	} else {
+ 		NetworkGameInSync = true;
+ 	}
+diff --git a/src/network/online_service.cpp b/src/network/online_service.cpp
+index 31fa7a4..bfe59d0 100644
+--- a/src/network/online_service.cpp
++++ b/src/network/online_service.cpp
+@@ -1995,10 +1995,13 @@ class C2S_SID_AUTH_INFO : public OnlineState
+ 			}
+ 		}
+ 		if (!ctx.getTCPSocket().Connect(ctx.getHost())) {
++			// Connect() is now bounded (non-blocking + select with a short timeout),
++			// so an unreachable/down server fails fast instead of freezing the UI for
++			// the OS connect timeout. Close the socket so the next try uses a fresh
++			// one, and give up after a couple of attempts.
++			ctx.getTCPSocket().Close();
+ 			retries--;
+-			if (retries == 15) {
+-				ctx.getTCPSocket().Close();
+-			} else if (retries < 0) {
++			if (retries < 0) {
+ 				ctx.setState(std::make_unique<DisconnectedState>("TCP connect failed for server "
+ 				                                                 + ctx.getHost().toString()));
+ 			}
+@@ -2076,7 +2079,7 @@ class C2S_SID_AUTH_INFO : public OnlineState
+ 	}
+ 
+ private:
+-	int retries = 30;
++	int retries = 1; // 2 bounded attempts; each Connect() is non-blocking + timed
+ };
+ 
+ std::unique_ptr<OnlineContext> OnlineContextHandler;
+diff --git a/src/stratagus/parameters.cpp b/src/stratagus/parameters.cpp
+index 907c116..126c164 100644
+--- a/src/stratagus/parameters.cpp
++++ b/src/stratagus/parameters.cpp
+@@ -40,6 +40,10 @@
+ #include <shlobj.h>
+ #endif
+ 
++#if defined(__APPLE__)
++#include <TargetConditionals.h> // [stratagus-ios patch] for TARGET_OS_IPHONE
++#endif
++
+ /* static */ Parameters Parameters::Instance;
+ 
+ 
+@@ -53,6 +57,17 @@ void Parameters::SetDefaultValues()
+ 
+ void Parameters::SetDefaultUserDirectory(bool noPortable)
+ {
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++	// [stratagus-ios patch] On iOS, keep user data (saves, preferences, logs) in the
++	// app's Documents directory: it persists across launches and is exposed in the
++	// Files app via UIFileSharingEnabled + LSSupportsOpeningDocumentsInPlace. ($HOME
++	// is the app sandbox root on iOS; the default Unix path $HOME/.config is both
++	// hidden from Files and not reliably writable at the sandbox root.)
++	if (const char *home = getenv("HOME")) {
++		userDirectory = fs::path(home) / "Documents";
++		return;
++	}
++#endif
+ #ifdef USE_GAME_DIR
+ 	userDirectory = StratagusLibPath;
+ #elif USE_WIN32
+diff --git a/src/video/sdl.cpp b/src/video/sdl.cpp
+index 18af132..68848d5 100644
+--- a/src/video/sdl.cpp
++++ b/src/video/sdl.cpp
+@@ -37,6 +37,7 @@
+ #include "stratagus.h"
+ 
+ #include "game.h"
++#include "interface.h" // [stratagus-ios patch] KeyState (iOS soft-keyboard toggle)
+ #include "network.h"
+ #include "online_service.h"
+ #include "parameters.h"
+@@ -57,6 +58,25 @@
+ #include <SDL.h>
+ #include <SDL_syswm.h>
+ 
++#if defined(__APPLE__)
++#include <TargetConditionals.h> // [stratagus-ios patch] for TARGET_OS_IPHONE
++#endif
++
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++// [stratagus-ios patch] Implemented in the iOS app shell (SceneDelegate.m); must
++// be declared at file scope (extern "C" linkage specs are illegal in block scope).
++extern "C" void iOS_GraftSDLWindow(void *uiWindowPtr);
++#endif
++
++// [stratagus-ios patch] Cross-platform touchscreen input. Enabled on mobile
++// targets (iOS now; Android-ready). Translates SDL_FINGER* gestures into the
++// engine's existing mouse input + viewport scrolling. See HandleFingerEvent().
++#if (defined(__APPLE__) && TARGET_OS_IPHONE) || defined(__ANDROID__)
++#define STRATAGUS_TOUCH_INPUT 1
++#include <algorithm>
++#include "viewport.h"
++#endif
++
+ #ifdef USE_BEOS
+ #include <sys/socket.h>
+ #endif
+@@ -342,6 +362,13 @@ void InitVideoSdl()
+ 		SDL_CUSTOM_KEY_UP = SDL_RegisterEvents(1);
+ 		SDL_StartTextInput();
+ 
++#ifdef STRATAGUS_TOUCH_INPUT
++		// [stratagus-ios patch] We translate touch into RTS gestures ourselves
++		// (HandleFingerEvent); disable SDL's built-in touch->mouse synthesis so we
++		// don't get duplicate/conflicting events.
++		SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
++#endif
++
+ 		// Clean up on exit
+ 		atexit(CleanUpVideoSdl);
+ 
+@@ -413,6 +440,14 @@ void InitVideoSdl()
+ 		           SDL_GetError());
+ 		exit(1);
+ 	}
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++	// [stratagus-ios patch] Graft SDL's freshly-created UIWindow onto the active
++	// UIWindowScene. Under the iOS 27 SDK, SDL_CreateWindow makes a UIWindow with no
++	// windowScene attached, which iOS hides -> black screen. The iOS app shell
++	// implements iOS_GraftSDLWindow() (SceneDelegate.m) to attach the scene and make
++	// the window key+visible.
++	iOS_GraftSDLWindow(TheWindow);
++#endif
+ 	SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl");
+ 	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
+ 	int rendererFlags = SDL_RENDERER_ACCELERATED | SDL_RENDERER_TARGETTEXTURE;
+@@ -561,6 +596,340 @@ static bool isTextInput(int key) {
+ 	return key >= 32 && key <= 128 && !(KeyModifiers & (ModifierAlt | ModifierControl | ModifierSuper));
+ }
+ 
++#ifdef STRATAGUS_TOUCH_INPUT
++// ===========================================================================
++// [stratagus-ios patch] Touchscreen -> RTS input translation.
++//
++// SDL's built-in touch->mouse synthesis is disabled (see InitVideoSdl). We
++// process raw SDL_FINGER* events here and translate common RTS touch
++// conventions into the engine's existing mouse input + viewport scrolling:
++//
++//   * one-finger tap       -> left click   (select / press a button)
++//   * one-finger tap-drag  -> left-drag    (box-select)
++//   * two-finger tap       -> right click  (move / attack command)
++//   * two-finger drag      -> pan the map  (follows the fingers)
++//
++// Finger positions are normalized [0,1] of the window; we map them to the
++// renderer's logical coordinate space (the engine sets a logical render size in
++// video.cpp) via SDL_RenderWindowToLogical, then feed synthetic SDL mouse
++// events through the normal path so widgets (guichan) see them too.
++// ===========================================================================
++static constexpr float  kTouchDragThreshold = 0.025f; // fraction of the window
++static constexpr Uint32 kTouchLongPressMs   = 500;    // hold this long with one
++                                                      // finger -> right-click
++
++static int          TouchFingers = 0;        /// fingers currently down
++static int          TouchMaxFingers = 0;     /// peak finger count this gesture
++static SDL_FingerID TouchPrimaryId = 0;      /// id of the first finger
++static float        TouchStartX = 0, TouchStartY = 0; /// primary down pos (norm)
++static float        TouchCurX = 0, TouchCurY = 0;     /// latest primary pos
++static Uint32       TouchStartMs = 0;
++static bool         TouchLeftDown = false;   /// a left-drag is in progress
++static bool         TouchMoved = false;      /// gesture moved past threshold
++static bool         TouchPanning = false;    /// two-finger pan active
++static float        TouchPanLastX = 0, TouchPanLastY = 0;
++static bool         TouchLongPressFired = false; /// long-press issued a right-click
++
++// IMPORTANT: by the time a finger event reaches us, SDL's renderer event watch
++// (SDL_render.c) has ALREADY rewritten tfinger.x/y to be normalized [0,1]
++// *within the renderer's viewport* (the letterboxed game area), not the whole
++// window. So tfinger maps directly onto the logical render area:
++//   logical = (tfinger.x * Video.Width, tfinger.y * Video.Height*VerticalPixelSize)
++// We then convert that logical point to window points and push a normal mouse
++// event; the same watch maps it back to logical exactly like a real mouse event
++// (one conversion, not two) and guichan widgets still see it.
++static void TouchToWindow(float fxViewport, float fyViewport, int &winX, int &winY)
++{
++	const float logicalX = fxViewport * (float)Video.Width;
++	const float logicalY = fyViewport * (float)Video.Height * (float)Video.VerticalPixelSize;
++	SDL_RenderLogicalToWindow(TheRenderer, logicalX, logicalY, &winX, &winY);
++}
++
++static void TouchPushMotion(float fx, float fy)
++{
++	int winX = 0, winY = 0;
++	TouchToWindow(fx, fy, winX, winY);
++	SDL_Event e;
++	SDL_zero(e);
++	e.type = SDL_MOUSEMOTION;
++	e.motion.windowID = SDL_GetWindowID(TheWindow);
++	e.motion.which = SDL_TOUCH_MOUSEID;
++	e.motion.x = winX;
++	e.motion.y = winY;
++	SDL_PushEvent(&e);
++}
++
++static void TouchPushButton(Uint8 button, bool down, float fx, float fy)
++{
++	int winX = 0, winY = 0;
++	TouchToWindow(fx, fy, winX, winY);
++	SDL_Event e;
++	SDL_zero(e);
++	e.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
++	e.button.windowID = SDL_GetWindowID(TheWindow);
++	e.button.which = SDL_TOUCH_MOUSEID;
++	e.button.button = button;
++	e.button.state = down ? SDL_PRESSED : SDL_RELEASED;
++	e.button.clicks = 1;
++	e.button.x = winX;
++	e.button.y = winY;
++	SDL_PushEvent(&e);
++}
++
++static void TouchPanViewport(float dxViewportNorm, float dyViewportNorm)
++{
++	CViewport *vp = UI.MouseViewport ? UI.MouseViewport : UI.SelectedViewport;
++	if (!vp) {
++		return;
++	}
++	// Finger deltas are viewport-normalized; scale by the logical size to get a
++	// pixel pan. Dragging the content with the fingers moves the map origin the
++	// opposite way.
++	const PixelDiff delta(-(int)(dxViewportNorm * (float)Video.Width),
++	                      -(int)(dyViewportNorm * (float)Video.Height));
++	vp->Set(vp->MapPos, vp->Offset + delta);
++}
++
++// Fabricate a key press+release, used by multi-finger gesture shortcuts.
++static void TouchPushKey(SDL_Keycode key)
++{
++	SDL_Event e;
++	SDL_zero(e);
++	e.type = SDL_KEYDOWN;
++	e.key.windowID = SDL_GetWindowID(TheWindow);
++	e.key.state = SDL_PRESSED;
++	e.key.keysym.sym = key;
++	e.key.keysym.scancode = SDL_GetScancodeFromKey(key);
++	SDL_PushEvent(&e);
++	e.type = SDL_KEYUP;
++	e.key.state = SDL_RELEASED;
++	SDL_PushEvent(&e);
++}
++
++static void HandleFingerEvent(const EventCallback & /*callbacks*/, SDL_Event &event)
++{
++	switch (event.type) {
++		case SDL_FINGERDOWN:
++			++TouchFingers;
++			if (TouchFingers == 1) {
++				TouchPrimaryId = event.tfinger.fingerId;
++				TouchStartX = TouchCurX = event.tfinger.x;
++				TouchStartY = TouchCurY = event.tfinger.y;
++				TouchStartMs = SDL_GetTicks();
++				TouchMaxFingers = 1;
++				TouchLeftDown = false;
++				TouchMoved = false;
++				TouchPanning = false;
++				TouchLongPressFired = false;
++			} else {
++				if (TouchFingers > TouchMaxFingers) {
++					TouchMaxFingers = TouchFingers;
++				}
++				if (TouchFingers == 2) {
++					// Second finger cancels a pending left-drag. Do NOT start
++					// panning yet: wait until the PRIMARY finger actually moves
++					// past the drag threshold, so a stationary two-finger TAP still
++					// registers as a right-click instead of being eaten by
++					// sub-pixel jitter. Seed the pan reference from the primary
++					// finger's latest position.
++					if (TouchLeftDown) {
++						TouchPushButton(SDL_BUTTON_LEFT, false, TouchCurX, TouchCurY);
++						TouchLeftDown = false;
++					}
++					TouchPanning = false;
++					TouchPanLastX = TouchCurX;
++					TouchPanLastY = TouchCurY;
++				}
++			}
++			break;
++
++		case SDL_FINGERMOTION:
++			if (TouchFingers >= 2) {
++				// Pan is driven by the PRIMARY finger only, so the secondary
++				// finger's jitter can't cancel a two-finger tap or cause a bogus
++				// jump. Panning doesn't begin until the primary finger travels
++				// past the drag threshold from its start point; a stationary
++				// two-finger touch therefore stays a tap (-> right-click).
++				if (event.tfinger.fingerId == TouchPrimaryId) {
++					TouchCurX = event.tfinger.x;
++					TouchCurY = event.tfinger.y;
++					const float ddx = event.tfinger.x - TouchStartX;
++					const float ddy = event.tfinger.y - TouchStartY;
++					if (!TouchPanning &&
++					    std::sqrt(ddx * ddx + ddy * ddy) > kTouchDragThreshold) {
++						TouchPanning = true;
++						TouchMoved = true;
++						TouchPanLastX = event.tfinger.x;
++						TouchPanLastY = event.tfinger.y;
++					}
++					if (TouchPanning) {
++						const float dx = event.tfinger.x - TouchPanLastX;
++						const float dy = event.tfinger.y - TouchPanLastY;
++						TouchPanLastX = event.tfinger.x;
++						TouchPanLastY = event.tfinger.y;
++						TouchPanViewport(dx, dy);
++					}
++				}
++			} else if (TouchFingers == 1 && event.tfinger.fingerId == TouchPrimaryId) {
++				TouchCurX = event.tfinger.x;
++				TouchCurY = event.tfinger.y;
++				const float ddx = event.tfinger.x - TouchStartX;
++				const float ddy = event.tfinger.y - TouchStartY;
++				if (!TouchLeftDown && !TouchLongPressFired &&
++				    std::sqrt(ddx * ddx + ddy * ddy) > kTouchDragThreshold) {
++					// Promote to a left-button drag (box-select): press at the
++					// original touch-down point, then track the finger.
++					TouchMoved = true;
++					TouchPushMotion(TouchStartX, TouchStartY);
++					TouchPushButton(SDL_BUTTON_LEFT, true, TouchStartX, TouchStartY);
++					TouchLeftDown = true;
++				}
++				if (TouchLeftDown) {
++					TouchPushMotion(event.tfinger.x, event.tfinger.y);
++				}
++			}
++			break;
++
++		case SDL_FINGERUP: {
++			const int before = TouchFingers;
++			if (TouchFingers > 0) {
++				--TouchFingers;
++			}
++
++			// End of a one-finger left-drag.
++			if (TouchLeftDown && before == 1) {
++				TouchPushMotion(event.tfinger.x, event.tfinger.y);
++				TouchPushButton(SDL_BUTTON_LEFT, false, event.tfinger.x, event.tfinger.y);
++				TouchLeftDown = false;
++			}
++
++			if (TouchFingers <= 0) {
++				TouchFingers = 0;
++				const Uint32 dur = SDL_GetTicks() - TouchStartMs;
++				// A "tap" is a quick touch that didn't move, didn't become a
++				// box-select drag, and didn't already fire a long-press.
++				const bool wasTap = !TouchMoved && !TouchLeftDown &&
++				                    !TouchLongPressFired && dur < kTouchLongPressMs;
++				if (wasTap) {
++					if (TouchMaxFingers >= 3) {
++						// three-finger tap -> Escape (open/close menu, cancel)
++						TouchPushKey(SDLK_ESCAPE);
++					} else {
++						// one finger  -> left click  (select / press a button)
++						// two fingers -> right click (move / attack command)
++						const Uint8 btn = (TouchMaxFingers == 2) ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
++						TouchPushMotion(TouchStartX, TouchStartY);
++						TouchPushButton(btn, true, TouchStartX, TouchStartY);
++						TouchPushButton(btn, false, TouchStartX, TouchStartY);
++					}
++				}
++				TouchPanning = false;
++				TouchLongPressFired = false;
++				TouchMaxFingers = 0;
++			}
++			break;
++		}
++	}
++}
++
++// Called once per frame from WaitEventsOneFrame(): a finger held perfectly
++// still emits no SDL events, so we poll elapsed time here to turn a stationary
++// one-finger hold into a right click -- the touch equivalent of a long-press.
++static void TouchUpdateLongPress(Uint32 now)
++{
++	if (TouchFingers == 1 && !TouchMoved && !TouchLeftDown && !TouchPanning &&
++	    !TouchLongPressFired && (now - TouchStartMs) >= kTouchLongPressMs) {
++		TouchLongPressFired = true;
++		TouchPushMotion(TouchStartX, TouchStartY);
++		TouchPushButton(SDL_BUTTON_RIGHT, true, TouchStartX, TouchStartY);
++		TouchPushButton(SDL_BUTTON_RIGHT, false, TouchStartX, TouchStartY);
++	}
++}
++
++// [stratagus-ios patch] Set (from the iOS app side: the keyboard's Done button
++// or Return key, via vendored SDL_uikitviewcontroller.m) to ask the poll below
++// to hide the on-screen keyboard. UIKit actions and the game loop run on the
++// same thread on iOS, so a plain bool needs no synchronization.
++static bool ScreenKeyboardDismissRequested = false;
++
++extern "C" void Stratagus_RequestKeyboardDismiss(void)
++{
++	ScreenKeyboardDismissRequested = true;
++}
++
++// [stratagus-ios patch] Show the on-screen keyboard only while text is actually
++// being edited. The engine enables SDL text input once at startup (the desktop
++// model), but on iOS that call happens before the view can become first
++// responder, so the keyboard never appears and typing into menu fields does
++// nothing. We instead poll each frame: if a guichan text widget is focused (save
++// name, server address, player name, ...) or the in-game line editor is active
++// (chat), start text input -> the soft keyboard shows; otherwise stop it.
++//
++// Showing is gated on our OWN intent (keyboardShown), not SDL's live text-input
++// state, which can flip transiently while the keyboard animates and would
++// otherwise suppress the very first show.
++//
++// Dismissal: the keyboard covers controls beneath the focused field (e.g. the
++// Save button). The keyboard's Done button / Return key call
++// Stratagus_RequestKeyboardDismiss(); we honor that here for the focused field
++// and latch it so the poll doesn't immediately re-open the keyboard while the
++// same field keeps focus. Moving focus to another widget clears the latch, so
++// the next field still gets a keyboard.
++static void TouchUpdateScreenKeyboard()
++{
++	gcn::Widget *fw = nullptr;
++	if (Gui && Gui->getTop()) {
++		if (gcn::FocusHandler *fh = Gui->getTop()->_getFocusHandler()) {
++			fw = fh->getFocused();
++		}
++	}
++	const bool textWidget = (dynamic_cast<gcn::TextField *>(fw) != nullptr ||
++	                         dynamic_cast<gcn::TextBox *>(fw) != nullptr);
++	bool wantKeyboard = textWidget || (KeyState == EKeyState::Input);
++
++	static gcn::Widget *dismissedFor = nullptr; // field the user hid the kbd for
++	if (ScreenKeyboardDismissRequested) {
++		ScreenKeyboardDismissRequested = false;
++		dismissedFor = textWidget ? fw : nullptr;
++	}
++	if (fw != dismissedFor) {
++		dismissedFor = nullptr; // focus moved -> forget the dismissal
++	}
++	if (textWidget && fw == dismissedFor) {
++		wantKeyboard = false;
++	}
++
++	static bool keyboardShown = (SDL_IsTextInputActive() == SDL_TRUE);
++	if (wantKeyboard && !keyboardShown) {
++		// [stratagus-ios patch] Tell SDL where the focused field is (in window
++		// points) so its iOS keyboard handler lifts the game view enough to keep that
++		// field visible above the on-screen keyboard + Done accessory bar, instead of
++		// the keyboard covering the text being typed. Map the widget's absolute
++		// engine-screen rect -> renderer-logical (Y scaled by VerticalPixelSize) ->
++		// window points (the inverse of the touch coordinate mapping).
++		if (textWidget && fw) {
++			int ax = 0, ay = 0;
++			for (gcn::Widget *w = fw; w != nullptr; w = w->getParent()) {
++				ax += w->getX();
++				ay += w->getY();
++			}
++			const float vps = (float)Video.VerticalPixelSize;
++			int wx0 = 0, wy0 = 0, wx1 = 0, wy1 = 0;
++			SDL_RenderLogicalToWindow(TheRenderer, (float)ax, (float)ay * vps, &wx0, &wy0);
++			SDL_RenderLogicalToWindow(TheRenderer, (float)(ax + fw->getWidth()),
++			                          (float)(ay + fw->getHeight()) * vps, &wx1, &wy1);
++			SDL_Rect r = { wx0, wy0, wx1 - wx0, wy1 - wy0 };
++			SDL_SetTextInputRect(&r);
++		}
++		SDL_StartTextInput();
++		keyboardShown = true;
++	} else if (!wantKeyboard && keyboardShown) {
++		SDL_StopTextInput();
++		keyboardShown = false;
++	}
++}
++#endif // STRATAGUS_TOUCH_INPUT
++
+ /**
+ **  Handle interactive input event.
+ **
+@@ -587,6 +956,14 @@ static void SdlDoEvent(const EventCallback &callbacks, SDL_Event &event)
+ 			InputMouseMove(callbacks, SDL_GetTicks(), event.motion.x, event.motion.y);
+ 			break;
+ 
++#ifdef STRATAGUS_TOUCH_INPUT
++		case SDL_FINGERDOWN:
++		case SDL_FINGERMOTION:
++		case SDL_FINGERUP:
++			HandleFingerEvent(callbacks, event);
++			break;
++#endif
++
+ 		case SDL_MOUSEWHEEL:
+ 			{   // similar to Squeak, we fabricate Ctrl+Alt+PageUp/Down for wheel events
+ 				SDL_Keycode key = event.wheel.y > 0 ? SDLK_PAGEUP : SDLK_PAGEDOWN;
+@@ -754,6 +1131,11 @@ void WaitEventsOneFrame()
+ 	InputKeyTimeout(*GetCallbacks(), ticks);
+ 	CursorAnimate(ticks);
+ 
++#ifdef STRATAGUS_TOUCH_INPUT
++	TouchUpdateLongPress(ticks);
++	TouchUpdateScreenKeyboard();
++#endif
++
+ 	int interrupts = Parameters::Instance.benchmark;
+ 
+ 	for (;;) {

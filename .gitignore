@@ -1,0 +1,35 @@
+# ── Build output (large, regenerable) ─────────────────────────────
+/build/
+
+# Prebuilt static libs copied in by scripts/build_ios.sh (regenerated, ~tens of MB)
+/ios/Stratagus/Libraries/
+
+# xz/liblzma source (only needed for the on-device extractor, M5b); fetch as needed
+/third_party/xz/
+
+# ── Xcode / macOS ─────────────────────────────────────────────────
+.DS_Store
+*.xcuserstate
+*.xcuserdatad/
+xcuserdata/
+DerivedData/
+*.xccheckout
+*.xcscmblueprint
+
+# ── Logs ──────────────────────────────────────────────────────────
+*.log
+
+# ── Copyrighted game data — NEVER commit ──────────────────────────
+# Blizzard/WC2 assets are extracted at runtime into the app container,
+# not the source tree. This is a guard against accidental top-level data
+# dirs or imported installers. (ios/.../WargusAssets is the redistributable
+# Wargus GPL data layer and IS tracked — do not add it here.)
+/data/
+*.exe
+*.bin
+*.iso
+*.mpq
+
+# ── Python / misc ─────────────────────────────────────────────────
+__pycache__/
+*.pyc

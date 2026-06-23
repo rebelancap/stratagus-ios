@@ -1,0 +1,347 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		EA0000000000000000000201 /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = EA0000000000000000000101 /* main.m */; };
+		EA0000000000000000000202 /* AppDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = EA0000000000000000000102 /* AppDelegate.m */; };
+		EA0000000000000000000204 /* SceneDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = EA0000000000000000000104 /* SceneDelegate.m */; };
+		EA0000000000000000000206 /* GameViewController.mm in Sources */ = {isa = PBXBuildFile; fileRef = EA0000000000000000000106 /* GameViewController.mm */; };
+		EA0000000000000000000208 /* StratagusDataHelper.m in Sources */ = {isa = PBXBuildFile; fileRef = EA0000000000000000000108 /* StratagusDataHelper.m */; };
+		EA0000000000000000000212 /* native_midi_stubs.c in Sources */ = {isa = PBXBuildFile; fileRef = EA0000000000000000000112 /* native_midi_stubs.c */; };
+		EA0000000000000000000214 /* DataImportViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = EA0000000000000000000114 /* DataImportViewController.m */; };
+		EA0000000000000000000216 /* WartoolBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = EA0000000000000000000116 /* WartoolBridge.mm */; };
+		EA0000000000000000000211 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = EA0000000000000000000111 /* Assets.xcassets */; };
+		EA0000000000000000000213 /* WargusAssets in Resources */ = {isa = PBXBuildFile; fileRef = EA0000000000000000000113 /* WargusAssets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		EA0000000000000000000011 /* Stratagus.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Stratagus.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		EA0000000000000000000101 /* main.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = main.m; sourceTree = "<group>"; };
+		EA0000000000000000000102 /* AppDelegate.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AppDelegate.m; sourceTree = "<group>"; };
+		EA0000000000000000000103 /* AppDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AppDelegate.h; sourceTree = "<group>"; };
+		EA0000000000000000000104 /* SceneDelegate.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = SceneDelegate.m; sourceTree = "<group>"; };
+		EA0000000000000000000105 /* SceneDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SceneDelegate.h; sourceTree = "<group>"; };
+		EA0000000000000000000106 /* GameViewController.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = GameViewController.mm; sourceTree = "<group>"; };
+		EA0000000000000000000107 /* GameViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GameViewController.h; sourceTree = "<group>"; };
+		EA0000000000000000000108 /* StratagusDataHelper.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = StratagusDataHelper.m; sourceTree = "<group>"; };
+		EA0000000000000000000109 /* StratagusDataHelper.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = StratagusDataHelper.h; sourceTree = "<group>"; };
+		EA0000000000000000000112 /* native_midi_stubs.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = native_midi_stubs.c; sourceTree = "<group>"; };
+		EA0000000000000000000114 /* DataImportViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = DataImportViewController.m; sourceTree = "<group>"; };
+		EA0000000000000000000115 /* DataImportViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = DataImportViewController.h; sourceTree = "<group>"; };
+		EA0000000000000000000116 /* WartoolBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = WartoolBridge.mm; sourceTree = "<group>"; };
+		EA0000000000000000000117 /* WartoolBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WartoolBridge.h; sourceTree = "<group>"; };
+		EA0000000000000000000110 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		EA0000000000000000000111 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		EA0000000000000000000113 /* WargusAssets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = WargusAssets; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		EA0000000000000000000021 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		EA0000000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				EA0000000000000000000004 /* Stratagus */,
+				EA0000000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		EA0000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				EA0000000000000000000011 /* Stratagus.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		EA0000000000000000000004 /* Stratagus */ = {
+			isa = PBXGroup;
+			children = (
+				EA0000000000000000000101 /* main.m */,
+				EA0000000000000000000102 /* AppDelegate.m */,
+				EA0000000000000000000103 /* AppDelegate.h */,
+				EA0000000000000000000104 /* SceneDelegate.m */,
+				EA0000000000000000000105 /* SceneDelegate.h */,
+				EA0000000000000000000106 /* GameViewController.mm */,
+				EA0000000000000000000107 /* GameViewController.h */,
+				EA0000000000000000000108 /* StratagusDataHelper.m */,
+				EA0000000000000000000109 /* StratagusDataHelper.h */,
+				EA0000000000000000000112 /* native_midi_stubs.c */,
+				EA0000000000000000000114 /* DataImportViewController.m */,
+				EA0000000000000000000115 /* DataImportViewController.h */,
+				EA0000000000000000000116 /* WartoolBridge.mm */,
+				EA0000000000000000000117 /* WartoolBridge.h */,
+				EA0000000000000000000111 /* Assets.xcassets */,
+				EA0000000000000000000113 /* WargusAssets */,
+				EA0000000000000000000110 /* Info.plist */,
+			);
+			path = Stratagus;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		EA0000000000000000000010 /* Stratagus */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EA0000000000000000000031 /* Build configuration list for PBXNativeTarget "Stratagus" */;
+			buildPhases = (
+				EA0000000000000000000020 /* Sources */,
+				EA0000000000000000000021 /* Frameworks */,
+				EA0000000000000000000022 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Stratagus;
+			productName = Stratagus;
+			productReference = EA0000000000000000000011 /* Stratagus.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		EA0000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 2650;
+				TargetAttributes = {
+					EA0000000000000000000010 = {
+						CreatedOnToolsVersion = 26.5;
+					};
+				};
+			};
+			buildConfigurationList = EA0000000000000000000030 /* Build configuration list for PBXProject "Stratagus" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = EA0000000000000000000002;
+			productRefGroup = EA0000000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				EA0000000000000000000010 /* Stratagus */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		EA0000000000000000000022 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EA0000000000000000000211 /* Assets.xcassets in Resources */,
+				EA0000000000000000000213 /* WargusAssets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		EA0000000000000000000020 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EA0000000000000000000206 /* GameViewController.mm in Sources */,
+				EA0000000000000000000202 /* AppDelegate.m in Sources */,
+				EA0000000000000000000208 /* StratagusDataHelper.m in Sources */,
+				EA0000000000000000000204 /* SceneDelegate.m in Sources */,
+				EA0000000000000000000201 /* main.m in Sources */,
+				EA0000000000000000000212 /* native_midi_stubs.c in Sources */,
+				EA0000000000000000000214 /* DataImportViewController.m in Sources */,
+				EA0000000000000000000216 /* WartoolBridge.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		EA0000000000000000000040 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+			};
+			name = Debug;
+		};
+		EA0000000000000000000041 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SDKROOT = iphoneos;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		EA0000000000000000000042 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_BITCODE = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/include";
+				INFOPLIST_FILE = Stratagus/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Stratagus;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Libraries/$(PLATFORM_NAME)",
+				);
+				MARKETING_VERSION = 0.1;
+				OTHER_LDFLAGS = "-lstratagus_lib -lwartool -lstorm -lSDL2 -lSDL2_image -lSDL2_mixer -lSDL2main -lguisan_lib -llua51 -ltoluapp51 -lvorbisfile -lvorbisenc -lvorbis -logg -lpng16 -lz -lbz2 -lc++ -liconv -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore -framework Metal -framework OpenGLES -framework AudioToolbox -framework CoreAudio -framework AVFoundation -framework GameController -framework CoreHaptics -framework CoreMotion -framework CoreVideo -framework CoreText -framework ImageIO -framework Security -framework CoreBluetooth";
+				PRODUCT_BUNDLE_IDENTIFIER = com.rebelancap.stratagus;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		EA0000000000000000000043 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_BITCODE = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/include";
+				INFOPLIST_FILE = Stratagus/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Stratagus;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Libraries/$(PLATFORM_NAME)",
+				);
+				MARKETING_VERSION = 0.1;
+				OTHER_LDFLAGS = "-lstratagus_lib -lwartool -lstorm -lSDL2 -lSDL2_image -lSDL2_mixer -lSDL2main -lguisan_lib -llua51 -ltoluapp51 -lvorbisfile -lvorbisenc -lvorbis -logg -lpng16 -lz -lbz2 -lc++ -liconv -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore -framework Metal -framework OpenGLES -framework AudioToolbox -framework CoreAudio -framework AVFoundation -framework GameController -framework CoreHaptics -framework CoreMotion -framework CoreVideo -framework CoreText -framework ImageIO -framework Security -framework CoreBluetooth";
+				PRODUCT_BUNDLE_IDENTIFIER = com.rebelancap.stratagus;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		EA0000000000000000000030 /* Build configuration list for PBXProject "Stratagus" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EA0000000000000000000040 /* Debug */,
+				EA0000000000000000000041 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EA0000000000000000000031 /* Build configuration list for PBXNativeTarget "Stratagus" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EA0000000000000000000042 /* Debug */,
+				EA0000000000000000000043 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = EA0000000000000000000001 /* Project object */;
+}

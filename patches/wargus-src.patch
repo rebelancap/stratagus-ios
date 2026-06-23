@@ -1,0 +1,130 @@
+diff --git a/wartool.cpp b/wartool.cpp
+index 5242cea..378a012 100644
+--- a/wartool.cpp
++++ b/wartool.cpp
+@@ -62,6 +62,10 @@
+ #include "rip_music.h"
+ #include "pud.h"
+ 
++#if defined(__APPLE__)
++#include <TargetConditionals.h>   // [stratagus-ios patch] for TARGET_OS_IPHONE guards
++#endif
++
+ #ifndef __GNUC__
+ #define __attribute__(args)  // Does nothing for non GNU CC
+ #endif
+@@ -1845,13 +1849,37 @@ int ConvertXmi(const char* file, int xmi)
+ int CopyFile(char *from, char *to, int overwrite)
+ {
+ 	struct stat st;
+-	char *cmd;
+-	int cmdlen;
+-	int ret;
+ 
+ 	if (!overwrite && !stat(to, &st))
+ 		return 0;
+ 
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++	// [stratagus-ios patch] no system() on iOS; copy the file in-process.
++	FILE *fin = fopen(from, "rb");
++	if (!fin)
++		return 0;
++	FILE *fout = fopen(to, "wb");
++	if (!fout) {
++		fclose(fin);
++		return 0;
++	}
++	char copybuf[65536];
++	size_t n;
++	int ok = 1;
++	while ((n = fread(copybuf, 1, sizeof(copybuf), fin)) > 0) {
++		if (fwrite(copybuf, 1, n, fout) != n) {
++			ok = 0;
++			break;
++		}
++	}
++	fclose(fin);
++	fclose(fout);
++	return ok;
++#else
++	char *cmd;
++	int cmdlen;
++	int ret;
++
+ 	cmdlen = strlen("cp \"") + strlen(from) + strlen("\" \"") + strlen(to) + strlen("\" ");
+ 	cmd = (char *)calloc(cmdlen + 1, 1);
+ 	if (!cmd) {
+@@ -1867,6 +1895,7 @@ int CopyFile(char *from, char *to, int overwrite)
+ 		return 0;
+ 	else
+ 		return 1;
++#endif
+ }
+ #endif
+ 
+@@ -1937,7 +1966,11 @@ int ConvertMusic(void)
+ 
+ 		snprintf(cmd, cmdlen, "ffmpeg -y -i \"%s\" \"%s/%s/%s.ogg\"", buf, Dir, MUSIC_PATH, MusicNames[i]);
+ 
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++		ret = 1; // [stratagus-ios patch] no ffmpeg/system on iOS -> keep .wav music
++#else
+ 		ret = system(cmd);
++#endif
+ 
+ 		free(cmd);
+ 		if (ret == 0) remove(buf);
+@@ -1967,7 +2000,11 @@ int ConvertMusic(void)
+ 
+ 			snprintf(cmd, cmdlen, "ffmpeg -y -i \"%s\" \"%s/%s/%s.ogg\"", buf, Dir, MUSIC_PATH, BNEMusicNames[i]);
+ 
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++			ret = 1; // [stratagus-ios patch] no ffmpeg/system on iOS -> keep .wav music
++#else
+ 			ret = system(cmd);
++#endif
+ 
+ 			free(cmd);
+ 			if (ret == 0) remove(buf);
+@@ -2056,7 +2093,11 @@ int ConvertVideo(const char* file, int video, bool justconvert = false)
+ 		rename(outputfile, backupfile);
+ 	}
+ 
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++	ret = 1; // [stratagus-ios patch] no ffmpeg on iOS; videos are skipped (no -v flag)
++#else
+ 	ret = system(cmd);
++#endif
+ 
+ 	free(cmd);
+ 
+@@ -2639,6 +2680,11 @@ int ExtractImplicitExpansion(char** argv, int a) {
+ 			exit(-1);
+ 		}
+ 		argv[a] = ExpansionArchiveDir;
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++		// [stratagus-ios patch] no execv/re-exec on iOS; treat as not-found.
++		(void)ExpansionArchiveDir;
++		return -1;
++#else
+ #ifdef WIN32
+ 		int execresult = _execv(argv[0], argv);
+ #else
+@@ -2648,6 +2694,7 @@ int ExtractImplicitExpansion(char** argv, int a) {
+ 			fprintf(stderr, "an error occurred trying to extract from the expansion archives\n");
+ 			exit(-1);
+ 		}
++#endif
+ 	}
+ 	return -1;
+ }
+@@ -2760,7 +2807,8 @@ void endTee() {
+ **		Main
+ */
+ #undef main
+-int main(int argc, char** argv)
++// [stratagus-ios patch] renamed from main() so the iOS app can call it in-process.
++int wartoolMain(int argc, char** argv)
+ {
+ 	unsigned u;
+ 	char buf[8192] = {'\0'};
