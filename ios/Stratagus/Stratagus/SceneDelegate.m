@@ -114,3 +114,240 @@ void iOS_GraftSDLWindow(void *sdlWindowPtr) {
         NSLog(@"[SCENE] iOS_GraftSDLWindow: no UIWindowScene available");
     }
 }
+
+// ============================================================================
+// [stratagus-ios patch] M6 touch polish: on-screen control-group / hotkey bar,
+// haptic feedback, and the SDL-event injection that drives them.
+//
+// The engine (engine/src/video/sdl.cpp) calls:
+//   * iOS_SetupTouchOverlay(TheWindow) once the SDL window exists,
+//   * iOS_SetOverlayVisible(GameRunning) when a game starts / stops,
+//   * iOS_Haptic(kind) from the touch gesture handlers.
+//
+// The bar injects events straight into SDL's queue; the engine's normal input
+// path (WaitEventsOneFrame -> SdlDoEvent) consumes them on the same (main)
+// thread, so no synchronization is needed:
+//   * select group N -> SDL_TEXTINPUT "N"          (a bare digit is text input;
+//                       the engine maps it to UiSelectGroup)
+//   * assign group N -> Ctrl down, digit, Ctrl up  (engine -> UiDefineGroup)
+// Touches that miss a button fall through to SDL's game view (see the
+// passthrough hit-test), so the bar never steals map taps.
+// ============================================================================
+
+#pragma mark - M6 touch overlay
+
+// --- SDL event injection (engine input path) ---
+
+static void STK_InjectKey(SDL_Keycode key, BOOL down)
+{
+    SDL_Event e; SDL_zero(e);
+    e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+    e.key.state = down ? SDL_PRESSED : SDL_RELEASED;
+    e.key.keysym.sym = key;
+    e.key.keysym.scancode = SDL_GetScancodeFromKey(key);
+    SDL_PushEvent(&e);
+}
+
+// Bare digit -> select control group (the engine treats it as text input).
+static void STK_SelectGroup(int n)
+{
+    SDL_Event e; SDL_zero(e);
+    e.type = SDL_TEXTINPUT;
+    e.text.text[0] = (char)('0' + n);
+    e.text.text[1] = '\0';
+    SDL_PushEvent(&e);
+}
+
+// Ctrl + digit -> assign the current selection to a control group.
+static void STK_AssignGroup(int n)
+{
+    STK_InjectKey(SDLK_LCTRL, YES);
+    SDL_Keycode dk = (SDL_Keycode)(SDLK_0 + n);
+    STK_InjectKey(dk, YES);
+    STK_InjectKey(dk, NO);
+    STK_InjectKey(SDLK_LCTRL, NO);
+}
+
+// --- passthrough container: only the buttons take touches; everything else in
+//     the bar's frame falls through to SDL's game view below. ---
+@interface STKPassthroughView : UIView
+@end
+@implementation STKPassthroughView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    return [hit isKindOfClass:[UIControl class]] ? hit : nil;
+}
+@end
+
+// --- the overlay controller (singleton) ---
+@interface STKTouchOverlay : NSObject
+@property (nonatomic, weak)   UIWindow *hostWindow;
+@property (nonatomic, strong) STKPassthroughView *container;
+@property (nonatomic, strong) UIButton *assignButton;
+@property (nonatomic, assign) BOOL assignMode;
+@property (nonatomic, strong) UIImpactFeedbackGenerator *lightGen;
+@property (nonatomic, strong) UIImpactFeedbackGenerator *mediumGen;
+@property (nonatomic, strong) UIImpactFeedbackGenerator *rigidGen;
+@property (nonatomic, strong) UINotificationFeedbackGenerator *notifGen;
++ (instancetype)shared;
+- (void)setupOnWindow:(UIWindow *)win;
+- (void)setVisible:(BOOL)visible;
+- (void)haptic:(int)kind;
+@end
+
+@implementation STKTouchOverlay
+
++ (instancetype)shared {
+    static STKTouchOverlay *s; static dispatch_once_t once;
+    dispatch_once(&once, ^{ s = [STKTouchOverlay new]; });
+    return s;
+}
+
+- (void)prepareHaptics {
+    if (self.lightGen) return;
+    self.lightGen  = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+    self.mediumGen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+    self.rigidGen  = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleRigid];
+    self.notifGen  = [[UINotificationFeedbackGenerator alloc] init];
+    [self.lightGen prepare]; [self.mediumGen prepare];
+    [self.rigidGen prepare]; [self.notifGen prepare];
+}
+
+- (void)haptic:(int)kind {
+    [self prepareHaptics];
+    switch (kind) {
+        case 0: [self.lightGen impactOccurred];  [self.lightGen prepare];  break;
+        case 1: [self.mediumGen impactOccurred]; [self.mediumGen prepare]; break;
+        case 2: [self.rigidGen impactOccurred];  [self.rigidGen prepare];  break;
+        case 3: [self.notifGen notificationOccurred:UINotificationFeedbackTypeSuccess]; [self.notifGen prepare]; break;
+        case 4: [self.notifGen notificationOccurred:UINotificationFeedbackTypeError];   [self.notifGen prepare]; break;
+        default: break;
+    }
+}
+
+- (UIButton *)makeButton:(NSString *)title tag:(NSInteger)tag width:(CGFloat)width action:(SEL)action {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+    b.tag = tag;
+    [b setTitle:title forState:UIControlStateNormal];
+    [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont monospacedDigitSystemFontOfSize:17 weight:UIFontWeightSemibold];
+    b.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.45];
+    b.layer.cornerRadius = 8.0;
+    b.layer.borderWidth = 1.0;
+    b.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.30].CGColor;
+    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    b.translatesAutoresizingMaskIntoConstraints = NO;
+    [b.widthAnchor constraintEqualToConstant:width].active = YES;
+    [b.heightAnchor constraintEqualToConstant:40.0].active = YES;
+    return b;
+}
+
+- (void)setupOnWindow:(UIWindow *)win {
+    if (!win) return;
+    if (self.container && self.hostWindow == win) return;       // already built
+    if (self.container) { [self.container removeFromSuperview]; self.container = nil; }
+    self.hostWindow = win;
+    [self prepareHaptics];
+
+    STKPassthroughView *c = [[STKPassthroughView alloc] initWithFrame:win.bounds];
+    c.backgroundColor = UIColor.clearColor;
+    c.translatesAutoresizingMaskIntoConstraints = NO;
+    [win addSubview:c];
+    [NSLayoutConstraint activateConstraints:@[
+        [c.leadingAnchor  constraintEqualToAnchor:win.leadingAnchor],
+        [c.trailingAnchor constraintEqualToAnchor:win.trailingAnchor],
+        [c.topAnchor      constraintEqualToAnchor:win.topAnchor],
+        [c.bottomAnchor   constraintEqualToAnchor:win.bottomAnchor],
+    ]];
+    self.container = c;
+
+    // Horizontal row: [SET][1..9], pinned bottom-trailing inside the safe area.
+    UIStackView *row = [[UIStackView alloc] init];
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.spacing = 6.0;
+    row.alignment = UIStackViewAlignmentCenter;
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [c addSubview:row];
+
+    self.assignButton = [self makeButton:@"SET" tag:0 width:52.0 action:@selector(assignTapped:)];
+    [row addArrangedSubview:self.assignButton];
+    for (int n = 1; n <= 9; n++) {
+        UIButton *b = [self makeButton:[NSString stringWithFormat:@"%d", n]
+                                   tag:n width:40.0 action:@selector(groupTapped:)];
+        [row addArrangedSubview:b];
+    }
+
+    UILayoutGuide *safe = c.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [row.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-8.0],
+        [row.bottomAnchor   constraintEqualToAnchor:safe.bottomAnchor   constant:-6.0],
+    ]];
+
+    c.alpha = 0.0;                    // hidden until a game is running
+    c.userInteractionEnabled = NO;
+    NSLog(@"[SCENE] M6 touch overlay built");
+}
+
+- (void)updateAssignButton {
+    if (self.assignMode) {
+        self.assignButton.backgroundColor = [UIColor colorWithRed:0.90 green:0.66 blue:0.10 alpha:0.90];
+        [self.assignButton setTitleColor:UIColor.blackColor forState:UIControlStateNormal];
+    } else {
+        self.assignButton.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.45];
+        [self.assignButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    }
+}
+
+- (void)assignTapped:(UIButton *)b {
+    self.assignMode = !self.assignMode;
+    [self updateAssignButton];
+    [self haptic:1];
+}
+
+- (void)groupTapped:(UIButton *)b {
+    int n = (int)b.tag;
+    if (self.assignMode) {
+        STK_AssignGroup(n);
+        self.assignMode = NO;
+        [self updateAssignButton];
+        [self haptic:3];           // success
+    } else {
+        STK_SelectGroup(n);
+        [self haptic:0];           // light
+    }
+}
+
+- (void)setVisible:(BOOL)visible {
+    if (!self.container) return;
+    self.container.userInteractionEnabled = visible;
+    if (!visible) { self.assignMode = NO; [self updateAssignButton]; }
+    [UIView animateWithDuration:0.18 animations:^{
+        self.container.alpha = visible ? 1.0 : 0.0;
+    }];
+}
+
+@end
+
+// --- C bridges called by the engine (plain C linkage in this .m file) ---
+
+static UIWindow *STK_UIWindowFromSDL(void *sdlWindowPtr) {
+    if (!sdlWindowPtr) return nil;
+    SDL_Window *w = (SDL_Window *)sdlWindowPtr;
+    SDL_SysWMinfo info; SDL_VERSION(&info.version);
+    if (!SDL_GetWindowWMInfo(w, &info)) return nil;
+    if (info.subsystem != SDL_SYSWM_UIKIT) return nil;
+    return info.info.uikit.window;
+}
+
+void iOS_SetupTouchOverlay(void *sdlWindowPtr) {
+    UIWindow *win = STK_UIWindowFromSDL(sdlWindowPtr);
+    if (win) { [[STKTouchOverlay shared] setupOnWindow:win]; }
+}
+
+void iOS_SetOverlayVisible(int visible) {
+    [[STKTouchOverlay shared] setVisible:(visible != 0)];
+}
+
+void iOS_Haptic(int kind) {
+    [[STKTouchOverlay shared] haptic:kind];
+}

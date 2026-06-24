@@ -773,7 +773,7 @@ index ac0d1f3..b52518e 100644
  **  Allocate an empty unit-type slot or return existing one.
  **
 diff --git a/src/video/sdl.cpp b/src/video/sdl.cpp
-index 18af132..9d1016e 100644
+index 18af132..3e4d213 100644
 --- a/src/video/sdl.cpp
 +++ b/src/video/sdl.cpp
 @@ -37,6 +37,7 @@
@@ -784,7 +784,7 @@ index 18af132..9d1016e 100644
  #include "network.h"
  #include "online_service.h"
  #include "parameters.h"
-@@ -57,6 +58,25 @@
+@@ -57,6 +58,34 @@
  #include <SDL.h>
  #include <SDL_syswm.h>
  
@@ -796,7 +796,16 @@ index 18af132..9d1016e 100644
 +// [stratagus-ios patch] Implemented in the iOS app shell (SceneDelegate.m); must
 +// be declared at file scope (extern "C" linkage specs are illegal in block scope).
 +extern "C" void iOS_GraftSDLWindow(void *uiWindowPtr);
++// [stratagus-ios patch] M6 touch polish bridges (also in SceneDelegate.m).
++// iOS_SetupTouchOverlay builds the on-screen control-group / hotkey bar over the
++// SDL window once it exists; the bar injects SDL events back through the normal
++// input path. iOS_SetOverlayVisible shows it only during a running game.
++// iOS_Haptic fires Taptic feedback for touch gestures (no-op in the simulator).
++extern "C" void iOS_SetupTouchOverlay(void *sdlWindowPtr);
++extern "C" void iOS_SetOverlayVisible(int visible);
++extern "C" void iOS_Haptic(int kind);
 +#endif
++
 +
 +// [stratagus-ios patch] Cross-platform touchscreen input. Enabled on mobile
 +// targets (iOS now; Android-ready). Translates SDL_FINGER* gestures into the
@@ -810,7 +819,7 @@ index 18af132..9d1016e 100644
  #ifdef USE_BEOS
  #include <sys/socket.h>
  #endif
-@@ -107,6 +127,13 @@ static bool dummyRenderer = false;
+@@ -107,6 +136,13 @@ static bool dummyRenderer = false;
  
  uint32_t SDL_CUSTOM_KEY_UP;
  
@@ -824,7 +833,7 @@ index 18af132..9d1016e 100644
  /**
  **  Clean up SDL video resources properly
  */
-@@ -342,6 +369,13 @@ void InitVideoSdl()
+@@ -342,6 +378,13 @@ void InitVideoSdl()
  		SDL_CUSTOM_KEY_UP = SDL_RegisterEvents(1);
  		SDL_StartTextInput();
  
@@ -838,7 +847,7 @@ index 18af132..9d1016e 100644
  		// Clean up on exit
  		atexit(CleanUpVideoSdl);
  
-@@ -413,6 +447,14 @@ void InitVideoSdl()
+@@ -413,6 +456,14 @@ void InitVideoSdl()
  		           SDL_GetError());
  		exit(1);
  	}
@@ -853,7 +862,7 @@ index 18af132..9d1016e 100644
  	SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl");
  	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
  	int rendererFlags = SDL_RENDERER_ACCELERATED | SDL_RENDERER_TARGETTEXTURE;
-@@ -433,6 +475,34 @@ void InitVideoSdl()
+@@ -433,6 +484,34 @@ void InitVideoSdl()
  		}
  	}
  	SDL_SetRenderDrawColor(TheRenderer, 0, 0, 0, 255);
@@ -888,7 +897,21 @@ index 18af132..9d1016e 100644
  	Video.ResizeScreen(Video.Width, Video.Height);
  
  // #ifdef USE_WIN32
-@@ -561,6 +631,340 @@ static bool isTextInput(int key) {
+@@ -524,6 +603,13 @@ void InitVideoSdl()
+ 	ColorYellow = Video.MapRGB(TheScreen->format, 252, 252, 0);
+ 
+ 	UI.MouseWarpPos.x = UI.MouseWarpPos.y = -1;
++
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++	// [stratagus-ios patch] Build the on-screen control-group / hotkey bar over the
++	// SDL window now that the window + renderer exist. Idempotent (rebuilt only if
++	// the SDL window changed); starts hidden until a game is running.
++	iOS_SetupTouchOverlay(TheWindow);
++#endif
+ }
+ 
+ /**
+@@ -561,6 +647,377 @@ static bool isTextInput(int key) {
  	return key >= 32 && key <= 128 && !(KeyModifiers & (ModifierAlt | ModifierControl | ModifierSuper));
  }
  
@@ -925,6 +948,19 @@ index 18af132..9d1016e 100644
 +static bool         TouchPanning = false;    /// two-finger pan active
 +static float        TouchPanLastX = 0, TouchPanLastY = 0;
 +static bool         TouchLongPressFired = false; /// long-press issued a right-click
++
++// [stratagus-ios patch] Haptic feedback for touch gestures. Implemented in the
++// iOS app shell (iOS_Haptic); a no-op on other touch targets / the simulator.
++// Kinds: 0 light (select / left-tap)  1 medium (command / right-tap, long-press)
++//        2 rigid (cancel / three-finger)  3 success  4 error
++static inline void TouchHaptic(int kind)
++{
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++	iOS_Haptic(kind);
++#else
++	(void) kind;
++#endif
++}
 +
 +// IMPORTANT: by the time a finger event reaches us, SDL's renderer event watch
 +// (SDL_render.c) has ALREADY rewritten tfinger.x/y to be normalized [0,1]
@@ -1079,6 +1115,7 @@ index 18af132..9d1016e 100644
 +					TouchPushMotion(TouchStartX, TouchStartY);
 +					TouchPushButton(SDL_BUTTON_LEFT, true, TouchStartX, TouchStartY);
 +					TouchLeftDown = true;
++					TouchHaptic(0); // box-select begins
 +				}
 +				if (TouchLeftDown) {
 +					TouchPushMotion(event.tfinger.x, event.tfinger.y);
@@ -1110,6 +1147,7 @@ index 18af132..9d1016e 100644
 +					if (TouchMaxFingers >= 3) {
 +						// three-finger tap -> Escape (open/close menu, cancel)
 +						TouchPushKey(SDLK_ESCAPE);
++						TouchHaptic(2);
 +					} else {
 +						// one finger  -> left click  (select / press a button)
 +						// two fingers -> right click (move / attack command)
@@ -1117,6 +1155,7 @@ index 18af132..9d1016e 100644
 +						TouchPushMotion(TouchStartX, TouchStartY);
 +						TouchPushButton(btn, true, TouchStartX, TouchStartY);
 +						TouchPushButton(btn, false, TouchStartX, TouchStartY);
++						TouchHaptic(btn == SDL_BUTTON_RIGHT ? 1 : 0);
 +					}
 +				}
 +				TouchPanning = false;
@@ -1139,7 +1178,28 @@ index 18af132..9d1016e 100644
 +		TouchPushMotion(TouchStartX, TouchStartY);
 +		TouchPushButton(SDL_BUTTON_RIGHT, true, TouchStartX, TouchStartY);
 +		TouchPushButton(SDL_BUTTON_RIGHT, false, TouchStartX, TouchStartY);
++		TouchHaptic(1);
 +	}
++}
++
++// [stratagus-ios patch] Show the on-screen control-group / hotkey bar only while
++// a game is actually running (hidden in menus). Called each frame; the iOS side
++// animates only on an actual change. GameRunning is defined in interface.cpp.
++static void TouchUpdateOverlayVisibility()
++{
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++	extern bool GameRunning;
++	static int lastVisible = -1;
++	// Show the bar only when the LOCAL player is a human who is actually playing.
++	// This also keeps it off the title-screen attract demo / main menu, where the
++	// running "game" has only computer players (ThisPlayer is not a person).
++	const int vis = (GameRunning && ThisPlayer
++	                 && ThisPlayer->Type == PlayerTypes::PlayerPerson) ? 1 : 0;
++	if (vis != lastVisible) {
++		lastVisible = vis;
++		iOS_SetOverlayVisible(vis);
++	}
++#endif
 +}
 +
 +// [stratagus-ios patch] Set (from the iOS app side: the keyboard's Done button
@@ -1229,7 +1289,7 @@ index 18af132..9d1016e 100644
  /**
  **  Handle interactive input event.
  **
-@@ -587,6 +991,14 @@ static void SdlDoEvent(const EventCallback &callbacks, SDL_Event &event)
+@@ -587,6 +1044,14 @@ static void SdlDoEvent(const EventCallback &callbacks, SDL_Event &event)
  			InputMouseMove(callbacks, SDL_GetTicks(), event.motion.x, event.motion.y);
  			break;
  
@@ -1244,13 +1304,14 @@ index 18af132..9d1016e 100644
  		case SDL_MOUSEWHEEL:
  			{   // similar to Squeak, we fabricate Ctrl+Alt+PageUp/Down for wheel events
  				SDL_Keycode key = event.wheel.y > 0 ? SDLK_PAGEUP : SDLK_PAGEDOWN;
-@@ -754,6 +1166,11 @@ void WaitEventsOneFrame()
+@@ -754,6 +1219,12 @@ void WaitEventsOneFrame()
  	InputKeyTimeout(*GetCallbacks(), ticks);
  	CursorAnimate(ticks);
  
 +#ifdef STRATAGUS_TOUCH_INPUT
 +	TouchUpdateLongPress(ticks);
 +	TouchUpdateScreenKeyboard();
++	TouchUpdateOverlayVisibility();
 +#endif
 +
  	int interrupts = Parameters::Instance.benchmark;

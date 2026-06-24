@@ -123,8 +123,21 @@ Live checklist. Update as milestones land.
       (Ad-Hoc / fakesign; testers self-sign with AltStore / Sideloadly / TrollStore).
 - [ ] **Q4 desync root-cause** (single-player self-check; disruptive side effects already
       gated to network-only). Open — see GEMINI_QUEUE.md.
-- [ ] **M6 polish**: on-screen command/hotkey bar, group buttons, magnifier loupe, haptics;
-      verify long-press / three-finger on a real device.
+- [~] **M6 touch polish** (in progress):
+  - [x] **On-screen control-group / hotkey bar** (`SET` + `1`-`9`): tap a digit to select a
+        control group; `SET` toggles assign-mode so the next digit assigns the current
+        selection (Ctrl+digit). A UIKit overlay over the SDL window (SceneDelegate.m) that
+        injects SDL events through the engine's normal input path (select = SDL_TEXTINPUT
+        digit -> UiSelectGroup; assign = Ctrl+digit -> UiDefineGroup). Passthrough hit-test
+        so map taps fall through. Shown only when the local player is a human (hidden on the
+        title-screen attract demo / main menu). **Validated select + assign in a live game.**
+  - [x] **Haptics** on touch gestures (tap = light, right-tap / long-press = medium,
+        three-finger = rigid, box-select = light, group-assign = success). Engine calls
+        iOS_Haptic via TouchHaptic(); build-verified. Feel pending a real device (the
+        simulator has no Taptic Engine).
+  - [ ] **Magnifier loupe** for precise selection / building placement (plan: engine-side
+        blit of a zoomed region of TheScreen around the finger before present).
+  - [ ] Verify long-press / three-finger / haptics on a real device.
 
 ## Known issues / watch-list
 - Vendored SDL/media under ios-cmake was the main break point; cleared via the patch series
