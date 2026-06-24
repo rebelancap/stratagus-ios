@@ -15,6 +15,7 @@
 #import "StratagusDataHelper.h"
 #import "DataImportViewController.h"
 #import <SDL2/SDL.h>
+#include <unistd.h>   // dup2(), for the on-device engine log redirect
 
 // Engine entry point. Declared in engine/src/include/stratagus.h, defined in
 // stratagus.cpp (inside libstratagus_lib.a). main.cpp (which calls it) is NOT
@@ -67,7 +68,18 @@ extern int stratagusMain(int argc, char **argv);
 }
 
 - (void)runEngine {
-    // Unbuffered stdout so engine printf() output isn't lost if it exits abruptly.
+    // Mirror all engine stdout/stderr to Documents/stratagus_log.txt. iOS has no
+    // console, and simctl's capture is unreliable for long sessions, so route the
+    // engine's diagnostics (ErrorPrint/DebugPrint, the single-player sync check, and
+    // data-driven fatals like unknown unit types) to a file we can read back.
+    // Truncated each launch.
+    NSString *logFile = [[StratagusDataHelper documentsDirectory]
+                         stringByAppendingPathComponent:@"stratagus_log.txt"];
+    if (freopen(logFile.fileSystemRepresentation, "w", stdout) != NULL) {
+        dup2(fileno(stdout), fileno(stderr));   // stderr -> same file (shared offset)
+    }
+
+    // Unbuffered so output isn't lost if the engine exits abruptly.
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
 

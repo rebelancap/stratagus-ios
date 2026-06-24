@@ -112,6 +112,247 @@ index 1b815bb..cd81ece 100644
  }
  
  inline void mkdir_p(const fs::path& path)
+diff --git a/src/ai/script_ai.cpp b/src/ai/script_ai.cpp
+index df6f383..dc4af73 100644
+--- a/src/ai/script_ai.cpp
++++ b/src/ai/script_ai.cpp
+@@ -627,7 +627,14 @@ static int CclAiDebugPlayer(lua_State *l)
+ static int CclAiNeed(lua_State *l)
+ {
+ 	LuaCheckArgs(l, 1);
+-	InsertUnitTypeRequests(CclGetUnitType(l), 1);
++	if (CUnitType *type = CclGetUnitTypeOrNull(l)) {
++		InsertUnitTypeRequests(type, 1);
++	} else {
++		// AI asked for a unit absent from this data set (e.g. a campaign-only
++		// unit referenced by a generic skirmish AI); skip it instead of crashing.
++		ErrorPrint("AiNeed: unit-type '%s' is not defined in this data set, skipping.\n",
++		           lua_isstring(l, 1) ? lua_tostring(l, 1) : "?");
++	}
+ 
+ 	lua_pushboolean(l, 0);
+ 	return 1;
+@@ -670,9 +677,16 @@ static int CclAiSet(lua_State *l)
+ {
+ 	LuaCheckArgs(l, 2);
+ 	lua_pushvalue(l, 1);
+-	CUnitType *type = CclGetUnitType(l);
++	CUnitType *type = CclGetUnitTypeOrNull(l);
+ 	lua_pop(l, 1);
+ 
++	if (type == nullptr) {
++		ErrorPrint("AiSet: unit-type '%s' is not defined in this data set, skipping.\n",
++		           lua_isstring(l, 1) ? lua_tostring(l, 1) : "?");
++		lua_pushboolean(l, 0);
++		return 1;
++	}
++
+ 	AiRequestType *autt = FindInUnitTypeRequests(type);
+ 	if (autt) {
+ 		autt->Count = LuaToNumber(l, 2);
+@@ -718,7 +732,15 @@ static int CclAiSet(lua_State *l)
+ static int CclAiWait(lua_State *l)
+ {
+ 	LuaCheckArgs(l, 1);
+-	const CUnitType *type = CclGetUnitType(l);
++	const CUnitType *type = CclGetUnitTypeOrNull(l);
++	if (type == nullptr) {
++		// Unknown unit (campaign-only): report "not waiting" so the AI script
++		// keeps running instead of aborting.
++		ErrorPrint("AiWait: unit-type '%s' is not defined in this data set, skipping.\n",
++		           lua_isstring(l, 1) ? lua_tostring(l, 1) : "?");
++		lua_pushboolean(l, 0);
++		return 1;
++	}
+ 	const int *unit_types_count = AiPlayer->Player->UnitTypesAiActiveCount;
+ 	const AiRequestType *autt = FindInUnitTypeRequests(type);
+ 	if (!autt) {
+@@ -774,7 +796,11 @@ static int CclAiWait(lua_State *l)
+ static int CclAiPendingBuildCount(lua_State *l)
+ {
+ 	LuaCheckArgs(l, 1);
+-	const CUnitType *type = CclGetUnitType(l);
++	const CUnitType *type = CclGetUnitTypeOrNull(l);
++	if (type == nullptr) {
++		lua_pushinteger(l, 0);
++		return 1;
++	}
+ 
+ 	// The assumption of this function is that UnitTypeBuilt will be always be
+ 	// fairly small so we iterate each time instead of doing any caching
+@@ -863,7 +889,7 @@ static int CclAiForce(lua_State *l)
+ 	int args = lua_rawlen(l, 2);
+ 	for (int j = 0; j < args; ++j) {
+ 		lua_rawgeti(l, 2, j + 1);
+-		CUnitType *type = CclGetUnitType(l);
++		CUnitType *type = CclGetUnitTypeOrNull(l);
+ 		lua_pop(l, 1);
+ 		++j;
+ 		int count = LuaToNumber(l, 2, j + 1);
+@@ -1360,7 +1386,13 @@ static int CclAiResearch(lua_State *l)
+ static int CclAiUpgradeTo(lua_State *l)
+ {
+ 	LuaCheckArgs(l, 1);
+-	CUnitType *type = CclGetUnitType(l);
++	CUnitType *type = CclGetUnitTypeOrNull(l);
++	if (type == nullptr) {
++		ErrorPrint("AiUpgradeTo: unit-type '%s' is not defined in this data set, skipping.\n",
++		           lua_isstring(l, 1) ? lua_tostring(l, 1) : "?");
++		lua_pushboolean(l, 0);
++		return 1;
++	}
+ 	InsertUpgradeToRequests(type);
+ 
+ 	lua_pushboolean(l, 0);
+diff --git a/src/editor/editloop.cpp b/src/editor/editloop.cpp
+index 73a3133..2f764c8 100644
+--- a/src/editor/editloop.cpp
++++ b/src/editor/editloop.cpp
+@@ -349,9 +349,16 @@ static void CalculateMaxIconSize()
+ 	IconHeight = 0;
+ 	for (const auto &typeStr : Editor.UnitTypes) {
+ 		if (starts_with(typeStr, "unit-")) {
+-			const CUnitType &type = UnitTypeByIdent(typeStr);
+-			if (type.Icon.Icon) {
+-				const CIcon &icon = *type.Icon.Icon;
++			// [stratagus-ios] Tolerate palette entries not defined in this data set
++			// (e.g. campaign-only heroes) instead of ExitFatal()-ing the whole game.
++			const CUnitType *type = UnitTypeByIdentOrNull(typeStr);
++			if (type == nullptr) {
++				ErrorPrint("Editor: unit-type '%s' is not defined in this data set, skipping.\n",
++				           typeStr.c_str());
++				continue;
++			}
++			if (type->Icon.Icon) {
++				const CIcon &icon = *type->Icon.Icon;
+ 
+ 				IconWidth = std::max(IconWidth, icon.G->Width);
+ 				IconHeight = std::max(IconHeight, icon.G->Height);
+@@ -369,7 +376,14 @@ static void RecalculateShownUnits(size_t start = 0, size_t stop = INT_MAX)
+ 
+ 	for (size_t i = start; i < Editor.UnitTypes.size() && i < stop; i++) {
+ 		if (starts_with(Editor.UnitTypes[i], "unit-")) {
+-			Editor.ShownUnitTypes.push_back(&UnitTypeByIdent(Editor.UnitTypes[i]));
++			// [stratagus-ios] A unit ident not defined in this data set is shown as an
++			// empty slot (handled like a separator) rather than aborting the game.
++			CUnitType *type = UnitTypeByIdentOrNull(Editor.UnitTypes[i]);
++			if (type == nullptr) {
++				ErrorPrint("Editor: unit-type '%s' is not defined in this data set, skipping.\n",
++				           Editor.UnitTypes[i].c_str());
++			}
++			Editor.ShownUnitTypes.push_back(type);
+ 		} else {
+ 			Editor.ShownUnitTypes.push_back(nullptr);
+ 		}
+@@ -1918,7 +1932,13 @@ void CEditor::Init()
+ 	CalculateMaxIconSize();
+ 
+ 	if (!StartUnitName.empty()) {
+-		StartUnit = &UnitTypeByIdent(StartUnitName);
++		// [stratagus-ios] If the start-location unit is missing, fall back to the
++		// cross marker (DrawStartLocations already handles a null StartUnit).
++		StartUnit = UnitTypeByIdentOrNull(StartUnitName);
++		if (StartUnit == nullptr) {
++			ErrorPrint("Editor: start-location unit '%s' is not defined; using a cross marker.\n",
++			           StartUnitName.c_str());
++		}
+ 	}
+ 	Select.Icon = nullptr;
+ 	Select.Load();
+diff --git a/src/editor/edmap.cpp b/src/editor/edmap.cpp
+index 1f15b59..28835bd 100644
+--- a/src/editor/edmap.cpp
++++ b/src/editor/edmap.cpp
+@@ -458,7 +458,15 @@ void CEditor::RandomizeTile(int tile, int count, int max_size)
+ void CEditor::RandomizeUnit(const std::string_view unit_type, int count, int value, int tileIndexUnderUnit)
+ {
+ 	const Vec2i mpos(Map.Info.MapWidth, Map.Info.MapHeight);
+-	CUnitType &type = UnitTypeByIdent(unit_type);
++	// [stratagus-ios] Skip neutral units not defined in this data set instead of
++	// ExitFatal()-ing during random-map generation.
++	CUnitType *typePtr = UnitTypeByIdentOrNull(unit_type);
++	if (typePtr == nullptr) {
++		ErrorPrint("Random map: neutral unit-type '%s' is not defined in this data set, skipping.\n",
++		           std::string(unit_type).c_str());
++		return;
++	}
++	CUnitType &type = *typePtr;
+ 	const Vec2i tpos(type.TileWidth, type.TileHeight);
+ 
+ 	for (int i = 0; i < count; ++i) {
+diff --git a/src/game/trigger.cpp b/src/game/trigger.cpp
+index 887fc54..594f614 100644
+--- a/src/game/trigger.cpp
++++ b/src/game/trigger.cpp
+@@ -109,7 +109,15 @@ std::function<bool(const CUnit &)> TriggerGetUnitType(lua_State *l)
+ 	} else if (unit == "buildings") {
+ 		return [](const CUnit &unit) { return unit.Type->Building; };
+ 	}
+-	const CUnitType *expectedType = CclGetUnitType(l);
++	const CUnitType *expectedType = CclGetUnitTypeOrNull(l);
++	if (expectedType == nullptr) {
++		// [stratagus-ios] Unit type not defined in this data set (e.g. a campaign-only
++		// unit a generic skirmish AI queries via GetNumUnitsAt / UnitNear / KillUnitAt).
++		// It has zero instances, so match nothing instead of ExitFatal()-ing the game.
++		ErrorPrint("Script: unit-type '%s' is not defined in this data set; treating as 0 units.\n",
++		           std::string(unit).c_str());
++		return [](const CUnit &) { return false; };
++	}
+ 	return [=](const CUnit &unit) { return expectedType == unit.Type && !unit.Constructed; };
+ }
+ 
+@@ -217,9 +225,12 @@ static int CclIfNearUnit(lua_State *l)
+ 	lua_pushvalue(l, 4);
+ 	const auto unitValidator = TriggerGetUnitType(l);
+ 	lua_pop(l, 1);
+-	const CUnitType *ut2 = CclGetUnitType(l);
++	const CUnitType *ut2 = CclGetUnitTypeOrNull(l);
+ 	if (!ut2) {
+-		LuaError(l, "CclIfNearUnit: not a unit-type valid");
++		// [stratagus-ios] Center unit-type not defined in this data set: no such
++		// units exist, so the condition can never be satisfied.
++		lua_pushboolean(l, 0);
++		return 1;
+ 	}
+ 	CompareFunction compare = GetCompareFunction(op);
+ 	if (!compare) {
+@@ -268,9 +279,10 @@ static int CclIfRescuedNearUnit(lua_State *l)
+ 	lua_pushvalue(l, 4);
+ 	const auto unitValidator = TriggerGetUnitType(l);
+ 	lua_pop(l, 1);
+-	const CUnitType *ut2 = CclGetUnitType(l);
++	const CUnitType *ut2 = CclGetUnitTypeOrNull(l);
+ 	if (!ut2) {
+-		LuaError(l, "CclIfRescuedNearUnit: not a unit-type valid");
++		lua_pushboolean(l, 0);
++		return 1;
+ 	}
+ 
+ 	CompareFunction compare = GetCompareFunction(op);
+diff --git a/src/include/unittype.h b/src/include/unittype.h
+index 1389df5..c1c9876 100644
+--- a/src/include/unittype.h
++++ b/src/include/unittype.h
+@@ -79,7 +79,8 @@ class Mng;
+ #define UnitSides 8
+ #define MaxAttackPos 5
+ 
+-CUnitType &UnitTypeByIdent(std::string_view ident); /// Get unit-type by ident
++CUnitType &UnitTypeByIdent(std::string_view ident); /// Get unit-type by ident (fatal if missing)
++CUnitType *UnitTypeByIdentOrNull(std::string_view ident); /// Get unit-type by ident, or nullptr if undefined (non-fatal)
+ 
+ enum class EGroupSelectionMode {
+ 	SelectableByRectangleOnly = 0,
+@@ -834,7 +835,8 @@ extern CUnitTypeVar UnitTypeVar;
+ /*----------------------------------------------------------------------------
+ --  Functions
+ ----------------------------------------------------------------------------*/
+-extern CUnitType *CclGetUnitType(lua_State *l);  /// Access unit-type object
++extern CUnitType *CclGetUnitType(lua_State *l);  /// Access unit-type object (fatal if ident undefined)
++extern CUnitType *CclGetUnitTypeOrNull(lua_State *l);  /// Access unit-type object, nullptr if ident undefined (non-fatal)
+ extern void UnitTypeCclRegister();               /// Register ccl features
+ 
+ extern void UpdateUnitStats(CUnitType &type, int reset_to_default);       /// Update unit stats
 diff --git a/src/include/widgets.h b/src/include/widgets.h
 index 1a936ce..0eab5dd 100644
 --- a/src/include/widgets.h
@@ -354,8 +595,185 @@ index 907c116..126c164 100644
  #ifdef USE_GAME_DIR
  	userDirectory = StratagusLibPath;
  #elif USE_WIN32
+diff --git a/src/stratagus/script_player.cpp b/src/stratagus/script_player.cpp
+index 8240bd2..48e0fdf 100644
+--- a/src/stratagus/script_player.cpp
++++ b/src/stratagus/script_player.cpp
+@@ -1010,14 +1010,22 @@ static int CclGetPlayerData(lua_State *l)
+ 		return 1;
+ 	} else if (data == "UnitTypesCount") {
+ 		LuaCheckArgs(l, 3);
+-		CUnitType *type = CclGetUnitType(l);
+-		Assert(type);
++		CUnitType *type = CclGetUnitTypeOrNull(l);
++		if (type == nullptr) {
++			// AI queries the count of a unit absent from this data set; report 0
++			// instead of aborting the game.
++			lua_pushnumber(l, 0);
++			return 1;
++		}
+ 		lua_pushnumber(l, p->UnitTypesCount[type->Slot]);
+ 		return 1;
+ 	} else if (data == "UnitTypesAiActiveCount") {
+ 		LuaCheckArgs(l, 3);
+-		CUnitType *type = CclGetUnitType(l);
+-		Assert(type);
++		CUnitType *type = CclGetUnitTypeOrNull(l);
++		if (type == nullptr) {
++			lua_pushnumber(l, 0);
++			return 1;
++		}
+ 		lua_pushnumber(l, p->UnitTypesAiActiveCount[type->Slot]);
+ 		return 1;
+ 	} else if (data == "AiEnabled") {
+diff --git a/src/ui/script_ui.cpp b/src/ui/script_ui.cpp
+index 1666689..05b5f8a 100644
+--- a/src/ui/script_ui.cpp
++++ b/src/ui/script_ui.cpp
+@@ -272,6 +272,22 @@ static int CclGetVideoResolution(lua_State *l)
+ 	return 2;
+ }
+ 
++// [stratagus-ios patch] Real device window size in screen points (captured in
++// sdl.cpp/InitVideoSdl). Unlike GetVideoResolution() -- which returns the current
++// logical render size -- this is the physical screen, so the Options menu can
++// build a resolution list that matches the device's true aspect ratio regardless
++// of the currently-selected resolution.
++extern int WindowPointWidth;
++extern int WindowPointHeight;
++
++static int CclGetWindowSize(lua_State *l)
++{
++	LuaCheckArgs(l, 0);
++	lua_pushnumber(l, WindowPointWidth);
++	lua_pushnumber(l, WindowPointHeight);
++	return 2;
++}
++
+ /**
+ ** <b>Description</b>
+ **
+@@ -1290,6 +1306,7 @@ void UserInterfaceCclRegister()
+ 
+ 	lua_register(Lua, "SetVideoResolution", CclSetVideoResolution);
+ 	lua_register(Lua, "GetVideoResolution", CclGetVideoResolution);
++	lua_register(Lua, "GetWindowSize", CclGetWindowSize);
+ 	lua_register(Lua, "SetVideoFullScreen", CclSetVideoFullScreen);
+ 	lua_register(Lua, "GetVideoFullScreen", CclGetVideoFullScreen);
+ 	lua_register(Lua, "SetWindowSize", CclSetWindowSize);
+diff --git a/src/unit/script_unit.cpp b/src/unit/script_unit.cpp
+index 84b68c9..68a7fa4 100644
+--- a/src/unit/script_unit.cpp
++++ b/src/unit/script_unit.cpp
+@@ -799,9 +799,15 @@ static int CclCreateUnit(lua_State *l)
+ 	LuaCheckArgs(l, 3);
+ 
+ 	lua_pushvalue(l, 1);
+-	CUnitType *unittype = CclGetUnitType(l);
++	CUnitType *unittype = CclGetUnitTypeOrNull(l);
+ 	if (unittype == nullptr) {
+-		LuaError(l, "Bad unittype");
++		// [stratagus-ios] Unit type not defined in this data set (e.g. a campaign-only
++		// unit an AI tries to spawn): skip creation instead of ExitFatal()-ing the game.
++		ErrorPrint("CreateUnit: unit-type '%s' is not defined in this data set, skipping.\n",
++		           lua_isstring(l, 1) ? lua_tostring(l, 1) : "?");
++		lua_pop(l, 1);
++		lua_pushnil(l);
++		return 1;
+ 	}
+ 	lua_pop(l, 1);
+ 	Vec2i ipos;
+@@ -867,7 +873,7 @@ static int CclTransformUnit(lua_State *l)
+ 	CUnit *targetUnit = CclGetUnit(l);
+ 	lua_pop(l, 1);
+ 	lua_pushvalue(l, 2);
+-	CUnitType *unittype = CclGetUnitType(l);
++	CUnitType *unittype = CclGetUnitTypeOrNull(l);
+ 	lua_pop(l, 1);
+ 	if (unittype && targetUnit) {
+ 		CommandUpgradeTo(*targetUnit, *unittype, EFlushMode::On, true);
+@@ -1022,8 +1028,14 @@ static int CclOrderUnit(lua_State *l)
+ 			LuaError(l, "build order requires a unit type");
+ 		}
+ 		lua_pushvalue(l, 6);
+-		buildType = CclGetUnitType(l);
++		buildType = CclGetUnitTypeOrNull(l);
+ 		lua_pop(l, 1);
++		if (buildType == nullptr) {
++			// [stratagus-ios] Build target not defined in this data set: skip the order.
++			ErrorPrint("OrderUnit: build unit-type '%s' is not defined in this data set, skipping.\n",
++			           lua_isstring(l, 6) ? lua_tostring(l, 6) : "?");
++			return 0;
++		}
+ 	}
+ 	std::vector<CUnit *> table = Select(pos1, pos2);
+ 	for (CUnit *unit : table) {
+diff --git a/src/unit/script_unittype.cpp b/src/unit/script_unittype.cpp
+index b37a42f..068143b 100644
+--- a/src/unit/script_unittype.cpp
++++ b/src/unit/script_unittype.cpp
+@@ -1518,6 +1518,30 @@ CUnitType *CclGetUnitType(lua_State *l)
+ 	return nullptr;
+ }
+ 
++/**
++**  Access unit-type object, returning nullptr if the ident is not defined.
++**
++**  Like CclGetUnitType(), but never aborts on an unknown string ident. Use it
++**  for AI script commands (AiForce/AiNeed/... and GetPlayerData unit counts) so
++**  a generic skirmish AI referencing a campaign-only unit that is absent from
++**  the loaded data set degrades gracefully instead of killing the whole game.
++**
++**  @param l  Lua state.
++*/
++CUnitType *CclGetUnitTypeOrNull(lua_State *l)
++{
++	if (lua_isstring(l, -1)) {
++		const std::string_view str = LuaToString(l, -1);
++		return UnitTypeByIdentOrNull(str);
++	} else if (lua_isuserdata(l, -1)) {
++		LuaUserData *data = (LuaUserData *)lua_touserdata(l, -1);
++		if (data->Type == LuaUnitType) {
++			return (CUnitType *)data->Data;
++		}
++	}
++	return nullptr;
++}
++
+ /**
+ **  Get unit-type structure.
+ **
+diff --git a/src/unit/unittype.cpp b/src/unit/unittype.cpp
+index ac0d1f3..b52518e 100644
+--- a/src/unit/unittype.cpp
++++ b/src/unit/unittype.cpp
+@@ -769,6 +769,24 @@ CUnitType &UnitTypeByIdent(std::string_view ident)
+ 	ExitFatal(1);
+ }
+ 
++/**
++**  Find unit-type by identifier, returning nullptr when it does not exist.
++**
++**  Unlike UnitTypeByIdent(), this never aborts. Use it for data-driven lists
++**  (e.g. the editor unit palette or random-map neutral units) that may reference
++**  idents not defined in the currently-loaded data set, so one missing unit
++**  degrades gracefully instead of killing the whole game.
++**
++**  @param ident  The unit-type identifier.
++**
++**  @return       Unit-type pointer, or nullptr if not found.
++*/
++CUnitType *UnitTypeByIdentOrNull(std::string_view ident)
++{
++	auto ret = UnitTypeMap.find(ident);
++	return ret != UnitTypeMap.end() ? (*ret).second.get() : nullptr;
++}
++
+ /**
+ **  Allocate an empty unit-type slot or return existing one.
+ **
 diff --git a/src/video/sdl.cpp b/src/video/sdl.cpp
-index 18af132..68848d5 100644
+index 18af132..9d1016e 100644
 --- a/src/video/sdl.cpp
 +++ b/src/video/sdl.cpp
 @@ -37,6 +37,7 @@
@@ -392,7 +810,21 @@ index 18af132..68848d5 100644
  #ifdef USE_BEOS
  #include <sys/socket.h>
  #endif
-@@ -342,6 +362,13 @@ void InitVideoSdl()
+@@ -107,6 +127,13 @@ static bool dummyRenderer = false;
+ 
+ uint32_t SDL_CUSTOM_KEY_UP;
+ 
++// [stratagus-ios patch] Real device window size in screen points, captured in
++// InitVideoSdl once the window exists. Exposed to Lua via GetWindowSize() so the
++// Options menu can build a device-appropriate (iPhone-aspect) resolution list.
++// 0 until the window is created.
++int WindowPointWidth = 0;
++int WindowPointHeight = 0;
++
+ /**
+ **  Clean up SDL video resources properly
+ */
+@@ -342,6 +369,13 @@ void InitVideoSdl()
  		SDL_CUSTOM_KEY_UP = SDL_RegisterEvents(1);
  		SDL_StartTextInput();
  
@@ -406,7 +838,7 @@ index 18af132..68848d5 100644
  		// Clean up on exit
  		atexit(CleanUpVideoSdl);
  
-@@ -413,6 +440,14 @@ void InitVideoSdl()
+@@ -413,6 +447,14 @@ void InitVideoSdl()
  		           SDL_GetError());
  		exit(1);
  	}
@@ -421,7 +853,42 @@ index 18af132..68848d5 100644
  	SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl");
  	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
  	int rendererFlags = SDL_RENDERER_ACCELERATED | SDL_RENDERER_TARGETTEXTURE;
-@@ -561,6 +596,340 @@ static bool isTextInput(int key) {
+@@ -433,6 +475,34 @@ void InitVideoSdl()
+ 		}
+ 	}
+ 	SDL_SetRenderDrawColor(TheRenderer, 0, 0, 0, 255);
++
++	// [stratagus-ios patch] Record the real device window size (screen points) now
++	// that the window exists, for GetWindowSize() (used by the Options resolution
++	// list) and the widescreen auto-fit just below.
++	SDL_GetWindowSize(TheWindow, &WindowPointWidth, &WindowPointHeight);
++
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++	// [stratagus-ios patch] Widescreen auto-fit. The desktop default is a 4:3
++	// 640x480 logical size, which pillarboxes (black side bars) on a phone's wide
++	// display. While the resolution is still that default -- i.e. the user has not
++	// picked a specific one in Options -- derive a logical size that matches the
++	// device's real aspect ratio: pin the HEIGHT to 480 (so the Warcraft II UI
++	// panel keeps its designed proportions and touch targets stay large) and scale
++	// the WIDTH from the actual window aspect. The renderer then fills the screen
++	// with no bars. iPhone 15 Pro (~2.168:1) -> ~1040x480; a 4:3 iPad stays 640x480.
++	if (Video.Width == 640 && Video.Height == 480 &&
++	    WindowPointWidth > 0 && WindowPointHeight > 0) {
++		const int logicalH = 480;
++		int logicalW = (int) std::lround((double) logicalH * (double) WindowPointWidth
++		                                 / (double) WindowPointHeight);
++		logicalW &= ~1;                            // keep it even
++		if (logicalW < 640) { logicalW = 640; }   // never narrower than 4:3
++		Video.Width = logicalW;
++		Video.Height = logicalH;
++		printf("[iOS] widescreen auto-fit: window %dx%d -> logical %dx%d\n",
++		       WindowPointWidth, WindowPointHeight, logicalW, logicalH);
++	}
++#endif
+ 	Video.ResizeScreen(Video.Width, Video.Height);
+ 
+ // #ifdef USE_WIN32
+@@ -561,6 +631,340 @@ static bool isTextInput(int key) {
  	return key >= 32 && key <= 128 && !(KeyModifiers & (ModifierAlt | ModifierControl | ModifierSuper));
  }
  
@@ -762,7 +1229,7 @@ index 18af132..68848d5 100644
  /**
  **  Handle interactive input event.
  **
-@@ -587,6 +956,14 @@ static void SdlDoEvent(const EventCallback &callbacks, SDL_Event &event)
+@@ -587,6 +991,14 @@ static void SdlDoEvent(const EventCallback &callbacks, SDL_Event &event)
  			InputMouseMove(callbacks, SDL_GetTicks(), event.motion.x, event.motion.y);
  			break;
  
@@ -777,7 +1244,7 @@ index 18af132..68848d5 100644
  		case SDL_MOUSEWHEEL:
  			{   // similar to Squeak, we fabricate Ctrl+Alt+PageUp/Down for wheel events
  				SDL_Keycode key = event.wheel.y > 0 ? SDLK_PAGEUP : SDLK_PAGEDOWN;
-@@ -754,6 +1131,11 @@ void WaitEventsOneFrame()
+@@ -754,6 +1166,11 @@ void WaitEventsOneFrame()
  	InputKeyTimeout(*GetCallbacks(), ticks);
  	CursorAnimate(ticks);
  

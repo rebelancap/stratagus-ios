@@ -60,6 +60,24 @@ Live checklist. Update as milestones land.
         presented as `<base>-1.bin` (slice naming) or extraction fails; game files extract
         directly into the output dir (Install.mpq, Support/...) = wartool's expected layout.
 
+- [x] **Standard Game / skirmish / Front Lines unit-ident crash FIXED**: generic skirmish +
+      Front Lines AIs reference campaign-only unit idents (unit-nomad, unit-yeoman, ...) absent
+      from the Battle.net-Edition base data; the engine aborted at `UnitTypeByIdent` (returns a
+      reference -> ExitFatal by design). Added `UnitTypeByIdentOrNull` / `CclGetUnitTypeOrNull`
+      and routed the data-driven call sites through them so an unknown ident skips with a
+      warning instead of aborting: AI command bindings (script_ai.cpp), trigger/condition
+      bindings (trigger.cpp incl. the shared TriggerGetUnitType behind GetNumUnitsAt / UnitNear
+      / ArmyNear / Kill* / Order*), CreateUnit/TransformUnit/OrderUnit (script_unit.cpp),
+      GetPlayerData unit-type counts (script_player.cpp), and the editor palette (editloop/
+      edmap). Front Lines now loads (~410 graceful skips, zero fatals); Random Skirmish,
+      Skirmish Classic/Modern, For the Motherland all clear. Genuine map-data integrity points
+      (the CclUnit loader) left fatal on purpose.
+- [x] **Widescreen auto-fit + iPhone resolution menu**: iOS derives a device-aspect logical
+      size (height pinned to 480, width from the real window aspect -> ~1040x480 on a 15 Pro)
+      so the view fills the screen with no pillarbox; a `GetWindowSize()` Lua binding feeds an
+      iPhone-named resolution list into the Options menu. (engine sdl.cpp / script_ui.cpp +
+      wargus options.lua.)
+
 ## In progress
 - [ ] **M5a: on-device Warcraft II data extractor** (no Mac needed). User picks
       `Install.mpq` + `Support/` (BNE/GoG layout) in the app; we run Wargus's `wartool`
@@ -90,17 +108,17 @@ Live checklist. Update as milestones land.
             placeContribGraphicsFrom:). Lua refs e.g. ui/black_title.png.
         Non-fatal at boot (expected): missing preferences.lua (first run), skipped title
         videos (no theora), one missing skeleton sound.
-  - [ ] Remove TEMP test hooks before release: Documents/_wc2_src staging + the headless
-        auto-extract path in GameViewController; setvbuf debug lines are harmless to keep.
+  - [x] Removed the TEMP _wc2_src headless auto-extract hook from GameViewController.
+        runEngine now mirrors engine stdout/stderr to Documents/stratagus_log.txt (on-device
+        diagnostics; iOS has no console).
   - [x] GOG installer (.exe/.bin) no longer needs a Mac -> solved by M5b (innoextract ported
         to iOS; the importer unpacks the installer in-process).
 
 ## Next
-- [ ] **M5b tail**: end-to-end on-device runtime test (document picker -> innoextract ->
-      wartool -> data.Wargus); build OS64 device slices for boost/lzma/innoextract into
-      Libraries/iphoneos/; repo hygiene (pin xz + innoextract as submodules, export
-      patches/innoextract.patch, gitignore the Boost download, wire build_innoextract_ios.sh
-      into the build flow); then drop the temp `_wc2_src` staging hooks.
+- [x] **M5b tail DONE**: end-to-end GOG import validated on-device (~10s extract -> game);
+      OS64 device slices built + staged to Libraries/iphoneos/; innoextract + xz pinned as
+      submodules with patches/innoextract.patch; dep builds wired into build_ios.sh; temp
+      _wc2_src hook removed. (Committed 43c792e.)
 - [ ] **Device build + signing**: real-device run; ship an IPA via a GitHub Release
       (Ad-Hoc / fakesign; testers self-sign with AltStore / Sideloadly / TrollStore).
 - [ ] **Q4 desync root-cause** (single-player self-check; disruptive side effects already
@@ -116,3 +134,18 @@ Live checklist. Update as milestones land.
 - SDL 2.0.18+ uses Metal renderer on iOS by default -> app frameworks likely Metal/MetalKit,
   not OpenGLES (confirm at M3).
 - Filesystem MCP `create_directory` hangs on this machine; using osascript mkdir as fallback.
+- **RESOLVED — Standard Game / skirmish / Front Lines unit-ident crash** (was
+  `UnitTypeByIdent: Unknown unitType 'unit-nomad'`, unittype.cpp:768). Fixed via tolerant
+  unit-type resolution across the data-driven call sites — see Done.
+- **Front Lines maps render ALL-BLACK terrain** (own units/buildings draw, but the ground —
+  main view AND minimap — is black; can't even see terrain to place buildings). NOT caused by
+  the crash fix and NOT a missing tileset: the summer tileset this map uses is intact
+  (scripts/tilesets/wargus/summer.lua, 134 slots; graphics/tilesets/summer/terrain/summer.png
+  is 512x768 / 88 KB, same shape as the working winter.png), loads with no errors, and the
+  campaign uses the same summer tileset fine. Likely the human player's explored/vision state
+  never initialises on these 15-player team maps (human is player 6 via SetPlayerGame2015 /
+  AiFrontlines), leaving terrain unrevealed even around the player's own base. Map-specific,
+  pre-existing Red-Ribbon FL behaviour. Decisive next test: toggle Fog of War OFF in Options
+  and reload Front Lines — if terrain fills in, confirm it's vision/explored-state init; if
+  still black, dig into the FL map's player/vision setup. Tracked, non-blocking. See
+  GEMINI_QUEUE.md for a write-up.

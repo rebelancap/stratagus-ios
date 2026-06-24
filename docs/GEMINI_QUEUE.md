@@ -123,6 +123,29 @@ Key files: `engine/src/network/network.cpp` (`NetworkSendCommands`, `NetworkExec
 `engine/src/action/actions.cpp` (~L747 SyncHash), `engine/src/stratagus/util.cpp` (SyncRand),
 `engine/src/include/net_message.h` + `engine/src/network/net_message.cpp` (CNetworkCommandSync).
 
+**Empirical update (iOS arm64 simulator, current build — captured via on-device log).**
+The engine's stdout/stderr are now routed to a file in the app container
+(`Documents/stratagus_log.txt`) for reliable capture (simctl `--console` drops long sessions).
+Findings:
+- **Single-player CAMPAIGN (Orc, mission 1)**, played actively ~1+ min (resource gathering,
+  unit training 4/5 -> 6/9 food, fog-of-war reveal): **NO desync at all.** The first-desync
+  branch logs unconditionally, so its absence is definitive — the self-check stayed in sync the
+  entire time. The reported "fires every ~5s in single player" does **not** reproduce in the
+  campaign path on this build.
+- **Single-player STANDARD GAME (random-skirmish map)** can't currently be tested for desync:
+  it fatally exits during map load at `UnitTypeByIdent: Unknown unitType 'unit-nomad'`
+  (unittype.cpp:768) before any cycle runs — the random-map generator references units the
+  Battle.net-Edition data set doesn't define. (Separate crash bug; tracked in STATUS.)
+- The title-screen attract demo runs the simulation but not the network/sync machinery (no
+  `NetworkOnStartGame`), so it never desyncs.
+**Revised question for Gemini:** since it no longer reproduces in campaign, was the original
+desync **specific to the random-skirmish / custom-map path** (different player/AI setup, the map
+generator), and/or could the single-player side-effect gating change have incidentally shifted
+the timing that triggered it? What single-player setup most reliably reproduces it for capture?
+The theoretical questions above still stand for whenever a live mismatch is recaptured — the log
+now records `(GameCycle, slot, queued vs local hash/seed, lag)` + `DumpSyncDebugCycleHistory`
+automatically the first time it fires.
+
 ---
 
 ## Q5 — Boost-for-iOS for in-process innoextract (M5b, RESOLVED)
@@ -217,3 +240,57 @@ failing. Is this an iOS/arm64 networking bug, and is the Stratagus metaserver st
 **Resolution.** Closed. Nothing more to do on the client beyond the non-blocking connect. The
 online lobby stays unusable until/unless upstream restores the metaserver; direct-IP MP works
 today. Could later expose a way to repoint `OnlineServer` if a community server appears.
+
+---
+
+## Q7 — (open) Front Lines custom maps render ALL-BLACK terrain (vision/explored-state?)
+
+**Context.** Wargus (Warcraft II data) on the Stratagus engine, ported to iOS. Single-player
+works: the campaign and the simple skirmish maps render terrain correctly, with fog of war.
+
+**Symptom.** The "Front Lines" custom scenarios (Red-Ribbon 2015 mod; e.g.
+`maps/fl/(8)rockfort-arena.smp` + `.sms`) load and play, but **all terrain is black** — both
+the main viewport and the minimap. The player's own units and buildings draw normally on top
+of the black; you cannot see the ground even around your own base, so you can't tell where to
+place buildings.
+
+**What it is NOT (ruled out by inspection):**
+- Not the recent crash fix (that only made unknown unit-idents non-fatal; touches no render code).
+- Not a missing/corrupt tileset. The map does `LoadTileModels("scripts/tilesets/summer.lua")`
+  -> `Load("scripts/tilesets/wargus/summer.lua")` (134 tile slots) -> image
+  `graphics/tilesets/summer/terrain/summer.png` = 512x768, 88 KB, valid, **same shape as the
+  working winter.png** (512x768, 85 KB). Loads with zero errors in the log.
+- Not fog-of-war-globally-broken: the campaign AND the simple skirmish maps (Skirmish
+  Classic/Modern, For the Motherland) all run with RevealMap=0 (fog on) and render terrain fine.
+  A winter-tileset skirmish map renders perfectly. Only these Front Lines maps are black.
+
+**The map's setup (suspected cause).** `(8)rockfort-arena` is 96x128 with **15 players**
+(`DefinePlayerTypes("computer" x6, "person"(idx 6), "computer" x8)`), `PresentMap("",1,96,128,3)`.
+Each player is configured by a mod helper `SetPlayerGame2015(idx, race, ai, faction, gold, wood,
+oil, x1,y1,x2,y2,x3,y3, teamLikeNum)` plus `SetupPlayer` / `SetAiType` / `AiFrontlines_2015`.
+The **human is player index 6** (`SetPlayerGame2015(6,"man","surprise","Blue",50000,...,95,127,...)`)
+starting at the bottom-right corner — which matches the screenshot (base bottom-right, rest black).
+
+**Hypothesis.** The human player's initial **explored/visible (vision) state** is never marked,
+so every tile stays "unexplored" (black) even where the player has units — own units always draw
+regardless of explored state, which is exactly what we see. Something about this 15-player team
+setup (human at a high index, mod-driven SetPlayerGame2015/AiFrontlines, possibly ChangeUnitsOwner
+or a non-default ThisPlayer / shared-vision arrangement) prevents the start-of-game sight marking
+that simpler maps (human = player 0) get for free.
+
+**Questions for Gemini.**
+1. In the Stratagus engine, what exactly marks a player's *initial* explored/visible tiles at
+   game start? (The path through `MapSight` / `MapMarkTileSight` / `UpdateFogOfWarChange` /
+   `CPlayer`/`CUnit` sight on placement, and where `ThisPlayer` + `Map.NoFogOfWar` feed in.)
+2. Why would a map where the human is a **high player index (6) in a 15-player team scenario**
+   fail to reveal terrain around the human's own starting units, when single-human maps work?
+   Is `ThisPlayer` / start-view / shared-vision assignment the likely culprit, and what's the
+   decisive thing to log/check (e.g. is `ThisPlayer` actually set to player 6; do player 6's
+   units call `MapMarkUnitSight` at placement; is `Map.Fields[].Visible[6]` ever set)?
+3. Is there a known quirk where Wargus custom-map scripts (SetPlayerGame2015 et al.) must
+   explicitly call something (e.g. `SetStartView`, reveal, or a per-player vision init) that the
+   stock map generator does implicitly?
+
+(Reproduces 100% on `maps/fl/(8)rockfort-arena`. Decisive local test queued: toggle Fog of War
+OFF in Options and reload — if terrain fills, it's vision/explored-state init; if still black,
+it's deeper in the FL map's player setup.)
