@@ -121,7 +121,9 @@ void iOS_GraftSDLWindow(void *sdlWindowPtr) {
 //
 // The engine (engine/src/video/sdl.cpp) calls:
 //   * iOS_SetupTouchOverlay(TheWindow) once the SDL window exists,
-//   * iOS_SetOverlayVisible(GameRunning) when a game starts / stops,
+//   * iOS_SetOverlayVisible(eligible, mapCenterFrac) as a game starts / stops
+//     (also centres the bar over the map viewport, right of the UI panel),
+//   * iOS_ToggleOverlay() from a three-finger tap to show / hide the bar,
 //   * iOS_Haptic(kind) from the touch gesture handlers.
 //
 // The bar injects events straight into SDL's queue; the engine's normal input
@@ -137,6 +139,10 @@ void iOS_GraftSDLWindow(void *sdlWindowPtr) {
 #pragma mark - M6 touch overlay
 
 // --- SDL event injection (engine input path) ---
+
+// Engine one-shot actions (engine/src/video/sdl.cpp): 1 idle worker, 2 centre on
+// base, 3 select army. Stashed by the engine and run at the next frame top.
+extern void Stratagus_TouchAction(int action);
 
 static void STK_InjectKey(SDL_Keycode key, BOOL down)
 {
@@ -170,12 +176,17 @@ static void STK_AssignGroup(int n)
 
 // --- passthrough container: only the buttons take touches; everything else in
 //     the bar's frame falls through to SDL's game view below. ---
+static void STK_Relayout(void); // re-centre the bar over the map (defined below)
 @interface STKPassthroughView : UIView
 @end
 @implementation STKPassthroughView
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *hit = [super hitTest:point withEvent:event];
     return [hit isKindOfClass:[UIControl class]] ? hit : nil;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    STK_Relayout(); // keep the bar centred over the map on rotate / size change
 }
 @end
 
@@ -185,13 +196,20 @@ static void STK_AssignGroup(int n)
 @property (nonatomic, strong) STKPassthroughView *container;
 @property (nonatomic, strong) UIButton *assignButton;
 @property (nonatomic, assign) BOOL assignMode;
+@property (nonatomic, assign) BOOL gameEligible;     // engine: a human game is running
+@property (nonatomic, assign) BOOL userWantsGroups;  // three-finger toggles the SET/1-5 cluster (default YES)
+@property (nonatomic, assign) CGFloat mapCenterFrac; // map viewport centre [0,1]
+@property (nonatomic, strong) NSLayoutConstraint *centerXConstraint;
+@property (nonatomic, strong) UIStackView *groupStack; // SET + 1..5 (toggle target)
 @property (nonatomic, strong) UIImpactFeedbackGenerator *lightGen;
 @property (nonatomic, strong) UIImpactFeedbackGenerator *mediumGen;
 @property (nonatomic, strong) UIImpactFeedbackGenerator *rigidGen;
 @property (nonatomic, strong) UINotificationFeedbackGenerator *notifGen;
 + (instancetype)shared;
 - (void)setupOnWindow:(UIWindow *)win;
-- (void)setVisible:(BOOL)visible;
+- (void)setGameEligible:(BOOL)eligible mapCenterFrac:(CGFloat)frac;
+- (void)toggleUserGroups;
+- (void)relayout;
 - (void)haptic:(int)kind;
 @end
 
@@ -201,6 +219,14 @@ static void STK_AssignGroup(int n)
     static STKTouchOverlay *s; static dispatch_once_t once;
     dispatch_once(&once, ^{ s = [STKTouchOverlay new]; });
     return s;
+}
+
+- (instancetype)init {
+    if ((self = [super init])) {
+        _userWantsGroups = YES;  // group cluster shown by default; three-finger hides it
+        _mapCenterFrac = 0.5;
+    }
+    return self;
 }
 
 - (void)prepareHaptics {
@@ -225,20 +251,22 @@ static void STK_AssignGroup(int n)
     }
 }
 
-- (UIButton *)makeButton:(NSString *)title tag:(NSInteger)tag width:(CGFloat)width action:(SEL)action {
+- (UIButton *)makeButton:(NSString *)title tag:(NSInteger)tag diameter:(CGFloat)d fontSize:(CGFloat)fs action:(SEL)action {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
     b.tag = tag;
     [b setTitle:title forState:UIControlStateNormal];
     [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    b.titleLabel.font = [UIFont monospacedDigitSystemFontOfSize:17 weight:UIFontWeightSemibold];
+    b.titleLabel.font = [UIFont systemFontOfSize:fs weight:UIFontWeightSemibold];
+    b.titleLabel.adjustsFontSizeToFitWidth = YES;
+    b.titleLabel.minimumScaleFactor = 0.6;
     b.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.45];
-    b.layer.cornerRadius = 8.0;
+    b.layer.cornerRadius = d / 2.0;   // full circle
     b.layer.borderWidth = 1.0;
     b.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.30].CGColor;
     [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     b.translatesAutoresizingMaskIntoConstraints = NO;
-    [b.widthAnchor constraintEqualToConstant:width].active = YES;
-    [b.heightAnchor constraintEqualToConstant:40.0].active = YES;
+    [b.widthAnchor  constraintEqualToConstant:d].active = YES;
+    [b.heightAnchor constraintEqualToConstant:d].active = YES;
     return b;
 }
 
@@ -269,22 +297,48 @@ static void STK_AssignGroup(int n)
     row.translatesAutoresizingMaskIntoConstraints = NO;
     [c addSubview:row];
 
-    self.assignButton = [self makeButton:@"SET" tag:0 width:52.0 action:@selector(assignTapped:)];
-    [row addArrangedSubview:self.assignButton];
-    for (int n = 1; n <= 9; n++) {
+    const CGFloat kDia = 46.0;
+    // Action buttons (AoE-style icons) -- always visible during a game:
+    // idle worker, centre on base, select army.
+    [row addArrangedSubview:[self makeButton:@"\U0001F4A4" tag:0 diameter:kDia fontSize:22.0 action:@selector(idleTapped:)]];   // sleep
+    [row addArrangedSubview:[self makeButton:@"\U0001F3F0" tag:0 diameter:kDia fontSize:22.0 action:@selector(baseTapped:)]];   // castle
+    UIButton *armyBtn = [self makeButton:@"\u2694\uFE0F" tag:0 diameter:kDia fontSize:22.0 action:@selector(armyTapped:)];      // swords
+    [row addArrangedSubview:armyBtn];
+
+    // Control-group cluster: SET + 1..5, nested in its own stack so a three-finger
+    // tap can collapse just this part while the action buttons above stay put.
+    UIStackView *groups = [[UIStackView alloc] init];
+    groups.axis = UILayoutConstraintAxisHorizontal;
+    groups.spacing = 6.0;
+    groups.alignment = UIStackViewAlignmentCenter;
+    self.assignButton = [self makeButton:@"SET" tag:0 diameter:kDia fontSize:15.0 action:@selector(assignTapped:)];
+    [groups addArrangedSubview:self.assignButton];
+    for (int n = 1; n <= 5; n++) {
         UIButton *b = [self makeButton:[NSString stringWithFormat:@"%d", n]
-                                   tag:n width:40.0 action:@selector(groupTapped:)];
-        [row addArrangedSubview:b];
+                                   tag:n diameter:kDia fontSize:18.0 action:@selector(groupTapped:)];
+        [groups addArrangedSubview:b];
     }
+    self.groupStack = groups;
+    [row addArrangedSubview:groups];
+    [row setCustomSpacing:14.0 afterView:armyBtn]; // gap before the group cluster
 
     UILayoutGuide *safe = c.safeAreaLayoutGuide;
+    // Centre the bar over the map viewport (centre fraction comes from the
+    // engine). Keep it on-screen with required edge limits; the centring
+    // constraint yields to those if centring would push the bar past an edge
+    // (e.g. a 4:3 resolution where the map centre sits far to the right).
+    self.centerXConstraint = [row.centerXAnchor constraintEqualToAnchor:c.centerXAnchor constant:0.0];
+    self.centerXConstraint.priority = UILayoutPriorityDefaultHigh; // yields to the edge limits
     [NSLayoutConstraint activateConstraints:@[
-        [row.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-8.0],
-        [row.bottomAnchor   constraintEqualToAnchor:safe.bottomAnchor   constant:-6.0],
+        self.centerXConstraint,
+        [row.leadingAnchor  constraintGreaterThanOrEqualToAnchor:safe.leadingAnchor  constant:8.0],
+        [row.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-8.0],
+        [row.bottomAnchor   constraintEqualToAnchor:safe.bottomAnchor constant:-6.0],
     ]];
 
-    c.alpha = 0.0;                    // hidden until a game is running
+    c.alpha = 0.0;                    // hidden until eligible + the user wants it
     c.userInteractionEnabled = NO;
+    [self applyCenter];
     NSLog(@"[SCENE] M6 touch overlay built");
 }
 
@@ -317,13 +371,46 @@ static void STK_AssignGroup(int n)
     }
 }
 
-- (void)setVisible:(BOOL)visible {
+- (void)idleTapped:(UIButton *)b { Stratagus_TouchAction(1); [self haptic:0]; } // next idle worker
+- (void)baseTapped:(UIButton *)b { Stratagus_TouchAction(2); [self haptic:0]; } // centre on base
+- (void)armyTapped:(UIButton *)b { Stratagus_TouchAction(3); [self haptic:1]; } // select army
+
+- (void)applyCenter {
+    if (!self.container || !self.centerXConstraint) return;
+    CGFloat w = self.container.bounds.size.width;
+    if (w <= 0.0) w = self.hostWindow.bounds.size.width;
+    CGFloat want = (self.mapCenterFrac - 0.5) * w;
+    if (fabs(want - self.centerXConstraint.constant) > 0.5) {
+        self.centerXConstraint.constant = want;   // guarded so layoutSubviews can't loop
+    }
+}
+
+- (void)relayout {
+    [self applyCenter];
+}
+
+- (void)applyVisibility {
     if (!self.container) return;
-    self.container.userInteractionEnabled = visible;
-    if (!visible) { self.assignMode = NO; [self updateAssignButton]; }
+    BOOL eligible = self.gameEligible;                 // in a game, not in a menu
+    self.container.userInteractionEnabled = eligible;
+    if (!eligible) { self.assignMode = NO; [self updateAssignButton]; }
+    BOOL showGroups = self.userWantsGroups;
     [UIView animateWithDuration:0.18 animations:^{
-        self.container.alpha = visible ? 1.0 : 0.0;
+        self.container.alpha = eligible ? 1.0 : 0.0;
+        self.groupStack.hidden = !showGroups;          // action buttons stay visible
     }];
+}
+
+- (void)setGameEligible:(BOOL)eligible mapCenterFrac:(CGFloat)frac {
+    self.gameEligible = eligible;
+    if (frac > 0.05 && frac < 0.95) { self.mapCenterFrac = frac; }
+    [self applyCenter];
+    [self applyVisibility];
+}
+
+- (void)toggleUserGroups {
+    self.userWantsGroups = !self.userWantsGroups;
+    [self applyVisibility];
 }
 
 @end
@@ -344,10 +431,18 @@ void iOS_SetupTouchOverlay(void *sdlWindowPtr) {
     if (win) { [[STKTouchOverlay shared] setupOnWindow:win]; }
 }
 
-void iOS_SetOverlayVisible(int visible) {
-    [[STKTouchOverlay shared] setVisible:(visible != 0)];
+void iOS_SetOverlayVisible(int visible, float mapCenterFrac) {
+    [[STKTouchOverlay shared] setGameEligible:(visible != 0) mapCenterFrac:(CGFloat)mapCenterFrac];
+}
+
+void iOS_ToggleOverlay(void) {
+    [[STKTouchOverlay shared] toggleUserGroups];
 }
 
 void iOS_Haptic(int kind) {
     [[STKTouchOverlay shared] haptic:kind];
+}
+
+static void STK_Relayout(void) {
+    [[STKTouchOverlay shared] relayout];
 }

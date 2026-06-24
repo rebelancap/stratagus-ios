@@ -329,6 +329,20 @@ index 887fc54..594f614 100644
  	}
  
  	CompareFunction compare = GetCompareFunction(op);
+diff --git a/src/include/interface.h b/src/include/interface.h
+index 1a210eb..163e764 100644
+--- a/src/include/interface.h
++++ b/src/include/interface.h
+@@ -347,6 +347,9 @@ extern void UiToggleBigMap();
+ extern void UiToggleTerrain();
+ /// Find the next idle worker
+ extern void UiFindIdleWorker();
++// [stratagus-ios patch] touch-bar actions: centre on base, select whole army.
++extern void UiCenterOnBase();
++extern void UiSelectArmy();
+ /// Track unit, the viewport follows the unit.
+ extern void UiTrackUnit();
+ 
 diff --git a/src/include/unittype.h b/src/include/unittype.h
 index 1389df5..c1c9876 100644
 --- a/src/include/unittype.h
@@ -626,6 +640,109 @@ index 8240bd2..48e0fdf 100644
  		lua_pushnumber(l, p->UnitTypesAiActiveCount[type->Slot]);
  		return 1;
  	} else if (data == "AiEnabled") {
+diff --git a/src/ui/interface.cpp b/src/ui/interface.cpp
+index 5fea085..d2ecd3e 100644
+--- a/src/ui/interface.cpp
++++ b/src/ui/interface.cpp
+@@ -505,6 +505,98 @@ void UiFindIdleWorker()
+ 	}
+ }
+ 
++/**
++**  [stratagus-ios patch] Centre the viewport on the player's base: the first
++**  alive building (the town/great hall at game start), else the first unit.
++**  Drives the on-screen "home" (castle) touch button.
++*/
++void UiCenterOnBase()
++{
++	if (!ThisPlayer) {
++		return;
++	}
++	static CUnit *lastBase = nullptr;
++	// Collect the player's "bases" -- buildings that store gold (town/great hall,
++	// stronghold, keep, castle, ...) -- and cycle through them on repeat taps.
++	std::vector<CUnit *> bases;
++	CUnit *anyBuilding = nullptr;
++	CUnit *anyUnit = nullptr;
++	for (CUnit *unit : ThisPlayer->GetUnits()) {
++		if (!unit || !unit->Type || unit->Removed || !unit->IsAliveOnMap()) {
++			continue;
++		}
++		if (!anyUnit) {
++			anyUnit = unit;
++		}
++		if (unit->Type->Building) {
++			if (!anyBuilding) {
++				anyBuilding = unit;
++			}
++			if (unit->Type->CanStore[GoldCost] > 0) {
++				bases.push_back(unit);
++			}
++		}
++	}
++	CUnit *target = nullptr;
++	if (!bases.empty()) {
++		target = bases[0];
++		if (lastBase) {
++			auto it = ranges::find(bases, lastBase);
++			if (it != bases.end() && std::next(it) != bases.end()) {
++				target = *std::next(it);
++			}
++		}
++		lastBase = target;
++	} else {
++		target = anyBuilding ? anyBuilding : anyUnit; // no town hall -> fallback
++	}
++	if (target) {
++		UI.SelectedViewport->Center(target->GetMapPixelPosCenter());
++	}
++}
++
++/**
++**  [stratagus-ios patch] Select the player's whole army: every alive,
++**  non-building unit that can attack (workers and buildings are skipped).
++**  Drives the on-screen "army" (swords) touch button. SelectUnit() caps at
++**  MaxSelectable on its own, so the loop is safe.
++*/
++void UiSelectArmy()
++{
++	if (!ThisPlayer) {
++		return;
++	}
++	UnSelectAll();
++	int count = 0;
++	for (CUnit *unit : ThisPlayer->GetUnits()) {
++		if (!unit || !unit->Type || unit->Removed || !unit->IsAliveOnMap()) {
++			continue;
++		}
++		if (unit->Type->Building || !unit->Type->CanAttack) {
++			continue;
++		}
++		// Skip workers: any unit that can harvest a resource (peons, peasants,
++		// oil tankers, ...). The user wants combat units only.
++		bool canHarvest = false;
++		for (int r = 0; r < MaxCosts; ++r) {
++			if (unit->Type->ResInfo[r]) {
++				canHarvest = true;
++				break;
++			}
++		}
++		if (canHarvest) {
++			continue;
++		}
++		if (SelectUnit(*unit)) {
++			++count;
++		}
++	}
++	if (count > 0) {
++		PlayUnitSound(*Selected[0], EUnitVoice::Selected);
++	}
++	SelectionChanged();
++}
++
+ /**
+ **  Toggle grab mouse on/off.
+ */
 diff --git a/src/ui/script_ui.cpp b/src/ui/script_ui.cpp
 index 1666689..05b5f8a 100644
 --- a/src/ui/script_ui.cpp
@@ -773,7 +890,7 @@ index ac0d1f3..b52518e 100644
  **  Allocate an empty unit-type slot or return existing one.
  **
 diff --git a/src/video/sdl.cpp b/src/video/sdl.cpp
-index 18af132..3e4d213 100644
+index 18af132..77e23e9 100644
 --- a/src/video/sdl.cpp
 +++ b/src/video/sdl.cpp
 @@ -37,6 +37,7 @@
@@ -784,7 +901,7 @@ index 18af132..3e4d213 100644
  #include "network.h"
  #include "online_service.h"
  #include "parameters.h"
-@@ -57,6 +58,34 @@
+@@ -57,6 +58,38 @@
  #include <SDL.h>
  #include <SDL_syswm.h>
  
@@ -801,8 +918,12 @@ index 18af132..3e4d213 100644
 +// SDL window once it exists; the bar injects SDL events back through the normal
 +// input path. iOS_SetOverlayVisible shows it only during a running game.
 +// iOS_Haptic fires Taptic feedback for touch gestures (no-op in the simulator).
++// iOS_SetOverlayVisible also passes the map viewport's horizontal centre (as a
++// fraction of the logical width) so the bar sits over the terrain, not the whole
++// screen. iOS_ToggleOverlay lets a three-finger tap show/hide the bar.
 +extern "C" void iOS_SetupTouchOverlay(void *sdlWindowPtr);
-+extern "C" void iOS_SetOverlayVisible(int visible);
++extern "C" void iOS_SetOverlayVisible(int visible, float mapCenterFrac);
++extern "C" void iOS_ToggleOverlay(void);
 +extern "C" void iOS_Haptic(int kind);
 +#endif
 +
@@ -819,7 +940,7 @@ index 18af132..3e4d213 100644
  #ifdef USE_BEOS
  #include <sys/socket.h>
  #endif
-@@ -107,6 +136,13 @@ static bool dummyRenderer = false;
+@@ -107,6 +140,13 @@ static bool dummyRenderer = false;
  
  uint32_t SDL_CUSTOM_KEY_UP;
  
@@ -833,7 +954,7 @@ index 18af132..3e4d213 100644
  /**
  **  Clean up SDL video resources properly
  */
-@@ -342,6 +378,13 @@ void InitVideoSdl()
+@@ -342,6 +382,13 @@ void InitVideoSdl()
  		SDL_CUSTOM_KEY_UP = SDL_RegisterEvents(1);
  		SDL_StartTextInput();
  
@@ -847,7 +968,7 @@ index 18af132..3e4d213 100644
  		// Clean up on exit
  		atexit(CleanUpVideoSdl);
  
-@@ -413,6 +456,14 @@ void InitVideoSdl()
+@@ -413,6 +460,14 @@ void InitVideoSdl()
  		           SDL_GetError());
  		exit(1);
  	}
@@ -862,7 +983,7 @@ index 18af132..3e4d213 100644
  	SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl");
  	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
  	int rendererFlags = SDL_RENDERER_ACCELERATED | SDL_RENDERER_TARGETTEXTURE;
-@@ -433,6 +484,34 @@ void InitVideoSdl()
+@@ -433,6 +488,34 @@ void InitVideoSdl()
  		}
  	}
  	SDL_SetRenderDrawColor(TheRenderer, 0, 0, 0, 255);
@@ -897,7 +1018,7 @@ index 18af132..3e4d213 100644
  	Video.ResizeScreen(Video.Width, Video.Height);
  
  // #ifdef USE_WIN32
-@@ -524,6 +603,13 @@ void InitVideoSdl()
+@@ -524,6 +607,13 @@ void InitVideoSdl()
  	ColorYellow = Video.MapRGB(TheScreen->format, 252, 252, 0);
  
  	UI.MouseWarpPos.x = UI.MouseWarpPos.y = -1;
@@ -911,7 +1032,7 @@ index 18af132..3e4d213 100644
  }
  
  /**
-@@ -561,6 +647,377 @@ static bool isTextInput(int key) {
+@@ -561,6 +651,428 @@ static bool isTextInput(int key) {
  	return key >= 32 && key <= 128 && !(KeyModifiers & (ModifierAlt | ModifierControl | ModifierSuper));
  }
  
@@ -1145,8 +1266,15 @@ index 18af132..3e4d213 100644
 +				                    !TouchLongPressFired && dur < kTouchLongPressMs;
 +				if (wasTap) {
 +					if (TouchMaxFingers >= 3) {
-+						// three-finger tap -> Escape (open/close menu, cancel)
++						// three-finger tap -> toggle the on-screen control-group
++						// bar (iOS); Escape on other touch targets. On iOS the
++						// menu is reachable via the on-screen Menu (F10) button and
++						// right-click (two-finger tap / long-press) still cancels.
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++						iOS_ToggleOverlay();
++#else
 +						TouchPushKey(SDLK_ESCAPE);
++#endif
 +						TouchHaptic(2);
 +					} else {
 +						// one finger  -> left click  (select / press a button)
@@ -1190,16 +1318,60 @@ index 18af132..3e4d213 100644
 +#if defined(__APPLE__) && TARGET_OS_IPHONE
 +	extern bool GameRunning;
 +	static int lastVisible = -1;
-+	// Show the bar only when the LOCAL player is a human who is actually playing.
-+	// This also keeps it off the title-screen attract demo / main menu, where the
-+	// running "game" has only computer players (ThisPlayer is not a person).
-+	const int vis = (GameRunning && ThisPlayer
++	static int lastCenterPermil = -1;
++	// Show the bar only while the LOCAL human is actually playing AND no menu is
++	// open. While a menu/dialog is up the engine swaps the active callbacks from
++	// GameCallbacks to the guichan menu callbacks (see widgets.cpp MenuScreen),
++	// so GetCallbacks() != &GameCallbacks tells us a menu is covering the game.
++	// This also keeps the bar off the title-screen attract demo (no human).
++	const int vis = (GameRunning && GetCallbacks() == &GameCallbacks && ThisPlayer
 +	                 && ThisPlayer->Type == PlayerTypes::PlayerPerson) ? 1 : 0;
-+	if (vis != lastVisible) {
++	// Horizontal centre of the map viewport as a fraction [0,1] of the logical
++	// width, so the iOS bar sits over the terrain (right of the UI panel) rather
++	// than the whole screen. Tracks whatever resolution the user picked.
++	float frac = 0.5f;
++	if (Video.Width > 0) {
++		frac = (float)(UI.MapArea.X + UI.MapArea.EndX) * 0.5f / (float)Video.Width;
++	}
++	const int centerPermil = (int) std::lround((double) frac * 1000.0);
++	if (vis != lastVisible || centerPermil != lastCenterPermil) {
 +		lastVisible = vis;
-+		iOS_SetOverlayVisible(vis);
++		lastCenterPermil = centerPermil;
++		iOS_SetOverlayVisible(vis, frac);
 +	}
 +#endif
++}
++
++// [stratagus-ios patch] One-shot touch-bar actions (idle worker / centre on base
++// / select army). The on-screen buttons (SceneDelegate.m) call
++// Stratagus_TouchAction() from the UIKit tap handler, which fires while we pump
++// the run loop inside SDL_PollEvent. We only stash the request here and run it at
++// the top of the next frame (TouchRunPendingAction) so the action executes on the
++// game loop between frames -- never re-entrantly in the middle of event handling.
++static int TouchPendingAction = 0; // 1 idle worker, 2 centre base, 3 select army
++
++extern "C" void Stratagus_TouchAction(int action)
++{
++	TouchPendingAction = action;
++}
++
++static void TouchRunPendingAction()
++{
++	const int a = TouchPendingAction;
++	TouchPendingAction = 0;
++	if (!a) {
++		return;
++	}
++	extern bool GameRunning;
++	if (!GameRunning || !ThisPlayer) {
++		return;
++	}
++	switch (a) {
++		case 1: UiFindIdleWorker(); break;
++		case 2: UiCenterOnBase();   break;
++		case 3: UiSelectArmy();     break;
++		default: break;
++	}
 +}
 +
 +// [stratagus-ios patch] Set (from the iOS app side: the keyboard's Done button
@@ -1289,7 +1461,7 @@ index 18af132..3e4d213 100644
  /**
  **  Handle interactive input event.
  **
-@@ -587,6 +1044,14 @@ static void SdlDoEvent(const EventCallback &callbacks, SDL_Event &event)
+@@ -587,6 +1099,14 @@ static void SdlDoEvent(const EventCallback &callbacks, SDL_Event &event)
  			InputMouseMove(callbacks, SDL_GetTicks(), event.motion.x, event.motion.y);
  			break;
  
@@ -1304,11 +1476,12 @@ index 18af132..3e4d213 100644
  		case SDL_MOUSEWHEEL:
  			{   // similar to Squeak, we fabricate Ctrl+Alt+PageUp/Down for wheel events
  				SDL_Keycode key = event.wheel.y > 0 ? SDLK_PAGEUP : SDLK_PAGEDOWN;
-@@ -754,6 +1219,12 @@ void WaitEventsOneFrame()
+@@ -754,6 +1274,13 @@ void WaitEventsOneFrame()
  	InputKeyTimeout(*GetCallbacks(), ticks);
  	CursorAnimate(ticks);
  
 +#ifdef STRATAGUS_TOUCH_INPUT
++	TouchRunPendingAction();
 +	TouchUpdateLongPress(ticks);
 +	TouchUpdateScreenKeyboard();
 +	TouchUpdateOverlayVisibility();

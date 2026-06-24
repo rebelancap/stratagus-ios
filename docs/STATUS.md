@@ -123,21 +123,28 @@ Live checklist. Update as milestones land.
       (Ad-Hoc / fakesign; testers self-sign with AltStore / Sideloadly / TrollStore).
 - [ ] **Q4 desync root-cause** (single-player self-check; disruptive side effects already
       gated to network-only). Open — see GEMINI_QUEUE.md.
-- [~] **M6 touch polish** (in progress):
-  - [x] **On-screen control-group / hotkey bar** (`SET` + `1`-`9`): tap a digit to select a
-        control group; `SET` toggles assign-mode so the next digit assigns the current
-        selection (Ctrl+digit). A UIKit overlay over the SDL window (SceneDelegate.m) that
-        injects SDL events through the engine's normal input path (select = SDL_TEXTINPUT
-        digit -> UiSelectGroup; assign = Ctrl+digit -> UiDefineGroup). Passthrough hit-test
-        so map taps fall through. Shown only when the local player is a human (hidden on the
-        title-screen attract demo / main menu). **Validated select + assign in a live game.**
+- [x] **M6 touch polish** (control-group bar + action buttons + haptics):
+  - [x] **On-screen bar** over the SDL window (UIKit overlay, SceneDelegate.m): circular,
+        translucent buttons that inject SDL events through the engine's normal input path,
+        with a passthrough hit-test so map taps fall through. Centred over the map viewport
+        (engine passes the map-area centre fraction, so it tracks the chosen resolution) and
+        shown only while a human is actually playing AND no menu is open (engine reports
+        eligibility: GetCallbacks()==&GameCallbacks && ThisPlayer is a person).
+  - [x] **Control groups** `SET` + `1`-`5`: tap a digit to select a group; `SET` toggles
+        assign-mode so the next digit assigns the selection (select = SDL_TEXTINPUT digit ->
+        UiSelectGroup; assign = Ctrl+digit -> UiDefineGroup). A three-finger tap shows/hides
+        just this cluster (iOS_ToggleOverlay); the action buttons stay put.
+  - [x] **Action buttons** (always visible in-game): idle worker (UiFindIdleWorker),
+        centre-on-base / cycle town halls (UiCenterOnBase over gold-storing buildings),
+        select army (UiSelectArmy = attackers only; workers/harvesters + buildings skipped).
+        Buttons post a one-shot request run at the next frame top (Stratagus_TouchAction ->
+        TouchRunPendingAction), never re-entrantly mid-event.
   - [x] **Haptics** on touch gestures (tap = light, right-tap / long-press = medium,
-        three-finger = rigid, box-select = light, group-assign = success). Engine calls
-        iOS_Haptic via TouchHaptic(); build-verified. Feel pending a real device (the
-        simulator has no Taptic Engine).
-  - [ ] **Magnifier loupe** for precise selection / building placement (plan: engine-side
-        blit of a zoomed region of TheScreen around the finger before present).
-  - [ ] Verify long-press / three-finger / haptics on a real device.
+        three-finger = rigid, box-select = light, group-assign = success). Build-verified;
+        feel pending a real device (the simulator has no Taptic Engine).
+  - [x] Magnifier loupe: prototyped then **removed** -- sprites are already large enough on
+        the widescreen-fit build, so it was just clutter.
+  - [ ] Verify long-press / three-finger / haptics on a real device (user, when sideloading).
 
 ## Known issues / watch-list
 - Vendored SDL/media under ios-cmake was the main break point; cleared via the patch series
