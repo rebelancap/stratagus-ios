@@ -103,6 +103,44 @@ extern int wartoolMain(int argc, char **argv);
     return YES;
 }
 
++ (void)refreshBundledScriptsInDataDir:(NSString *)dataDir
+{
+    // Re-sync the bundled Lua scripts into the data dir on launch so script-only
+    // changes from a new app build (e.g. the iPhone resolution menu) take effect
+    // without a full GoG re-extract.
+    //
+    // CRITICAL: merge file-by-file. The extractor (wartool) GENERATES files into
+    // this same scripts/ folder -- notably scripts/wc2-config.lua, which holds
+    // wargus.music_extension, wargus.expansion, the font code page and the
+    // InGameStrings unit-name table (all derived from the user's extracted data).
+    // That file is NOT in the app bundle. So we must overwrite only the files we
+    // ship and NEVER remove the whole tree, otherwise we delete wc2-config.lua
+    // and the engine crashes at launch (stratagus.lua can't read music_extension).
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *assets = [[NSBundle mainBundle] pathForResource:@"WargusAssets" ofType:nil];
+    if (assets == nil) { return; }
+    NSString *from = [assets stringByAppendingPathComponent:@"scripts"];
+    NSString *to   = [dataDir stringByAppendingPathComponent:@"scripts"];
+    if (![fm fileExistsAtPath:from]) { return; }
+
+    NSDirectoryEnumerator<NSString *> *e = [fm enumeratorAtPath:from];
+    for (NSString *rel in e) {
+        NSString *srcPath = [from stringByAppendingPathComponent:rel];
+        NSString *dstPath = [to stringByAppendingPathComponent:rel];
+        BOOL isDir = NO;
+        [fm fileExistsAtPath:srcPath isDirectory:&isDir];
+        if (isDir) {
+            [fm createDirectoryAtPath:dstPath withIntermediateDirectories:YES
+                           attributes:nil error:nil];
+        } else {
+            [fm createDirectoryAtPath:[dstPath stringByDeletingLastPathComponent]
+          withIntermediateDirectories:YES attributes:nil error:nil];
+            [fm removeItemAtPath:dstPath error:nil];   // replace only this one file
+            [fm copyItemAtPath:srcPath toPath:dstPath error:nil];
+        }
+    }
+}
+
 + (BOOL)extractFromSourceDir:(NSString *)sourceDir
                    toDataDir:(NSString *)dataDir
                 errorMessage:(NSString **)errorMessage

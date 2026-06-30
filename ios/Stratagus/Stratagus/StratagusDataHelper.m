@@ -29,26 +29,17 @@
 
 + (BOOL)hasGameData {
     NSFileManager *fm = [NSFileManager defaultManager];
-    NSString *docs = [self documentsDirectory];
 
-    // Accept any of a few plausible data layouts. The engine's bootstrap looks
-    // for scripts/stratagus.lua relative to its data path; Wargus extraction
-    // produces a data.Wargus / wargus tree.
-    NSArray<NSString *> *markers = @[
-        @"scripts/stratagus.lua",
-        @"scripts",
-        @"data.Wargus",
-        @"wargus",
-    ];
-
-    for (NSString *m in markers) {
-        NSString *p = [docs stringByAppendingPathComponent:m];
-        BOOL isDir = NO;
-        if ([fm fileExistsAtPath:p isDirectory:&isDir]) {
-            return YES;
-        }
-    }
-    return NO;
+    // The extractor (wartool) writes scripts/wc2-config.lua at the very END of a
+    // successful extraction, and the engine's bootstrap (stratagus.lua) Loads it
+    // immediately on launch -- so its presence is the reliable "data fully
+    // extracted" signal. Checking only for the data.Wargus folder is NOT enough:
+    // a tree that's missing this generated config (a partial extract, or a script
+    // folder that lost it) would pass and then crash the engine at launch. When
+    // it's absent we return NO so the importer runs and regenerates it.
+    NSString *cfg = [[self engineDataDirectory]
+                     stringByAppendingPathComponent:@"scripts/wc2-config.lua"];
+    return [fm fileExistsAtPath:cfg];
 }
 
 @end

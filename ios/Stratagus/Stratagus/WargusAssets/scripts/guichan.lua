@@ -782,7 +782,19 @@ function WarMenu(title, background, resize)
   end
 
   if background == nil then
-    bg = backgroundWidget
+    -- [stratagus-ios patch] Two parts that together fix widescreen menu ghosting
+    -- and back-out clipping:
+    -- (1) Opaque black base -- MenuScreen is non-opaque and (under default
+    --     KeepRatio) the parchment is pillarboxed, so the side margins kept stale
+    --     pixels from the previous menu. Opaque makes guisan clear the screen to
+    --     black each frame behind the centered parchment.
+    -- (2) Per-menu background instead of the shared `backgroundWidget`, whose
+    --     single position the nested lobby was clobbering (adding it at {0,0}) --
+    --     which left the parchment clipped when backing out of the lobby.
+    -- Panel-background menus (else branch) pass their own background, untouched.
+    bg = ImageWidget(bckground)
+    menu:setBaseColor(black)
+    menu:setOpaque(true)
   else
     bgg = CGraphic:ForceNew(background)
     bgg:Load()

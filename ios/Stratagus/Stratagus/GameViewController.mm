@@ -14,6 +14,7 @@
 #import "GameViewController.h"
 #import "StratagusDataHelper.h"
 #import "DataImportViewController.h"
+#import "WartoolBridge.h"
 #import <SDL2/SDL.h>
 #include <unistd.h>   // dup2(), for the on-device engine log redirect
 
@@ -49,6 +50,11 @@ extern int stratagusMain(int argc, char **argv);
         [self presentImportUI];
         return;
     }
+
+    // Game data already imported. Re-sync the bundled Lua/scripts so script-only
+    // changes shipped in a new app build (e.g. the iPhone resolution menu) take
+    // effect on this launch without a full GoG re-extract.
+    [WartoolBridge refreshBundledScriptsInDataDir:[StratagusDataHelper engineDataDirectory]];
 
     [self runEngine];
 }

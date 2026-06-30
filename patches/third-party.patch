@@ -99,7 +99,7 @@ index d5dc631..fb1fe5c 100644
      endif()
      list(APPEND EXTRA_CFLAGS "-Wdeclaration-after-statement")
 diff --git a/SDL/src/video/uikit/SDL_uikitviewcontroller.m b/SDL/src/video/uikit/SDL_uikitviewcontroller.m
-index 2ab23ab..b771db4 100644
+index 2ab23ab..b1d15f2 100644
 --- a/SDL/src/video/uikit/SDL_uikitviewcontroller.m
 +++ b/SDL/src/video/uikit/SDL_uikitviewcontroller.m
 @@ -37,6 +37,11 @@
@@ -114,7 +114,26 @@ index 2ab23ab..b771db4 100644
  #endif
  
  #if TARGET_OS_TV
-@@ -283,6 +288,19 @@ - (void)initKeyboard
+@@ -277,12 +282,38 @@ - (void)initKeyboard
+     /* set UITextInputTrait properties, mostly to defaults */
+     textField.autocapitalizationType = UITextAutocapitalizationTypeNone;
+     textField.autocorrectionType = UITextAutocorrectionTypeNo;
++    /* [stratagus-ios patch] Disable text-checking / predictive features. Game
++     * fields are short identifiers (server address, player & save names, chat),
++     * not prose, so autocorrect/predictive/spellcheck/smart-punctuation only get
++     * in the way -- AND iOS cold-loads their language assets via
++     * UnifiedAssetFramework on the first text edit, a ~2s main-thread stall on
++     * the first backspace (music drops out). Turning them off removes both. */
++    textField.spellCheckingType = UITextSpellCheckingTypeNo;
++    textField.smartQuotesType = UITextSmartQuotesTypeNo;
++    textField.smartDashesType = UITextSmartDashesTypeNo;
++    textField.smartInsertDeleteType = UITextSmartInsertDeleteTypeNo;
++    if (@available(iOS 17.0, *)) {
++        textField.inlinePredictionType = UITextInlinePredictionTypeNo;
++    }
+     textField.enablesReturnKeyAutomatically = NO;
+     textField.keyboardAppearance = UIKeyboardAppearanceDefault;
+     textField.keyboardType = UIKeyboardTypeDefault;
      textField.returnKeyType = UIReturnKeyDefault;
      textField.secureTextEntry = NO;
  
@@ -134,7 +153,7 @@ index 2ab23ab..b771db4 100644
      textField.hidden = YES;
      keyboardVisible = NO;
  
-@@ -389,6 +407,19 @@ - (void)hideKeyboard
+@@ -389,6 +420,19 @@ - (void)hideKeyboard
      [textField resignFirstResponder];
  }
  
@@ -154,7 +173,51 @@ index 2ab23ab..b771db4 100644
  - (void)keyboardWillShow:(NSNotification *)notification
  {
  #if !TARGET_OS_TV
-@@ -513,8 +544,13 @@ - (BOOL)textField:(UITextField *)_textField shouldChangeCharactersInRange:(NSRan
+@@ -458,29 +502,21 @@ - (void)textFieldTextDidChange:(NSNotification *)notification
+ 
+ - (void)updateKeyboard
+ {
+-    CGAffineTransform t = self.view.transform;
+-    CGPoint offset = CGPointMake(0.0, 0.0);
+-    CGRect frame = UIKit_ComputeViewFrame(window, self.view.window.screen);
+-
+-    if (self.keyboardHeight) {
+-        int rectbottom = self.textInputRect.y + self.textInputRect.h;
+-        int keybottom = self.view.bounds.size.height - self.keyboardHeight;
+-        if (keybottom < rectbottom) {
+-            offset.y = keybottom - rectbottom;
+-        }
++    /* [stratagus-ios patch] Keep the game view full-screen while the keyboard is
++     * up; the keyboard just floats over the bottom. A fullscreen RTS only needs
++     * text input for the save-game name (which sits in the upper half, above the
++     * keyboard), so no view shifting is wanted.
++     *
++     * Use the UIWindow's bounds directly. We must NOT use UIKit_ComputeViewFrame
++     * here: on iOS 27 it relies on the deprecated statusBarOrientation, which a
++     * scene-based app reports incorrectly, so it returns a swapped / mis-placed
++     * frame and the game snapped into a small corner whenever the keyboard
++     * appeared (and stayed there until dismissed). The window's own bounds are
++     * always the correct full-screen rect in the current orientation. */
++    UIWindow *w = self.view.window;
++    if (w != nil) {
++        self.view.frame = w.bounds;
+     }
+-
+-    /* Apply this view's transform (except any translation) to the offset, in
+-     * order to orient it correctly relative to the frame's coordinate space. */
+-    t.tx = 0.0;
+-    t.ty = 0.0;
+-    offset = CGPointApplyAffineTransform(offset, t);
+-
+-    /* Apply the updated offset to the view's frame. */
+-    frame.origin.x += offset.x;
+-    frame.origin.y += offset.y;
+-
+-    self.view.frame = frame;
+ }
+ 
+ - (void)setKeyboardHeight:(int)height
+@@ -513,8 +549,13 @@ - (BOOL)textField:(UITextField *)_textField shouldChangeCharactersInRange:(NSRan
  - (BOOL)textFieldShouldReturn:(UITextField*)_textField
  {
      SDL_SendKeyboardKeyAutoRelease(SDL_SCANCODE_RETURN);

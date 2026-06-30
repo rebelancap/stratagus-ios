@@ -890,7 +890,7 @@ index ac0d1f3..b52518e 100644
  **  Allocate an empty unit-type slot or return existing one.
  **
 diff --git a/src/video/sdl.cpp b/src/video/sdl.cpp
-index 18af132..77e23e9 100644
+index 18af132..9bdf760 100644
 --- a/src/video/sdl.cpp
 +++ b/src/video/sdl.cpp
 @@ -37,6 +37,7 @@
@@ -901,7 +901,15 @@ index 18af132..77e23e9 100644
  #include "network.h"
  #include "online_service.h"
  #include "parameters.h"
-@@ -57,6 +58,38 @@
+@@ -44,6 +45,7 @@
+ #include "translate.h"
+ #include "ui.h"
+ #include "unit.h"
++#include "cursor.h" // [stratagus-ios patch] CursorBuilding (touch build-placement)
+ #include "video.h"
+ #include "widgets.h"
+ 
+@@ -57,6 +59,49 @@
  #include <SDL.h>
  #include <SDL_syswm.h>
  
@@ -910,6 +918,7 @@ index 18af132..77e23e9 100644
 +#endif
 +
 +#if defined(__APPLE__) && TARGET_OS_IPHONE
++#include <CoreFoundation/CoreFoundation.h> // [stratagus-ios patch] CFRunLoopRunInMode (keyboard run-loop window)
 +// [stratagus-ios patch] Implemented in the iOS app shell (SceneDelegate.m); must
 +// be declared at file scope (extern "C" linkage specs are illegal in block scope).
 +extern "C" void iOS_GraftSDLWindow(void *uiWindowPtr);
@@ -925,6 +934,16 @@ index 18af132..77e23e9 100644
 +extern "C" void iOS_SetOverlayVisible(int visible, float mapCenterFrac);
 +extern "C" void iOS_ToggleOverlay(void);
 +extern "C" void iOS_Haptic(int kind);
++// [stratagus-ios patch] Force-dismiss the soft keyboard (endEditing:YES) -- SDL's
++// resignFirstResponder doesn't reliably dismiss once text has been typed on
++// iOS 27. Implemented in SceneDelegate.m.
++extern "C" void iOS_ForceDismissKeyboard(void);
++// [stratagus-ios patch] Deadline (SDL_GetTicks ms) until which
++// WaitEventsOneFrame gives the iOS run loop a few ms each frame, so iOS's
++// out-of-process keyboard (RemoteTextInput) can run its timer/observer-driven
++// session setup/teardown. Set while the keyboard is up and for a short grace
++// after it is dismissed.
++static Uint32 gKbdRunLoopUntilMs = 0;
 +#endif
 +
 +
@@ -940,7 +959,7 @@ index 18af132..77e23e9 100644
  #ifdef USE_BEOS
  #include <sys/socket.h>
  #endif
-@@ -107,6 +140,13 @@ static bool dummyRenderer = false;
+@@ -107,6 +152,13 @@ static bool dummyRenderer = false;
  
  uint32_t SDL_CUSTOM_KEY_UP;
  
@@ -954,7 +973,7 @@ index 18af132..77e23e9 100644
  /**
  **  Clean up SDL video resources properly
  */
-@@ -342,6 +382,13 @@ void InitVideoSdl()
+@@ -342,6 +394,13 @@ void InitVideoSdl()
  		SDL_CUSTOM_KEY_UP = SDL_RegisterEvents(1);
  		SDL_StartTextInput();
  
@@ -968,7 +987,7 @@ index 18af132..77e23e9 100644
  		// Clean up on exit
  		atexit(CleanUpVideoSdl);
  
-@@ -413,6 +460,14 @@ void InitVideoSdl()
+@@ -413,6 +472,14 @@ void InitVideoSdl()
  		           SDL_GetError());
  		exit(1);
  	}
@@ -983,7 +1002,7 @@ index 18af132..77e23e9 100644
  	SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl");
  	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
  	int rendererFlags = SDL_RENDERER_ACCELERATED | SDL_RENDERER_TARGETTEXTURE;
-@@ -433,6 +488,34 @@ void InitVideoSdl()
+@@ -433,6 +500,34 @@ void InitVideoSdl()
  		}
  	}
  	SDL_SetRenderDrawColor(TheRenderer, 0, 0, 0, 255);
@@ -1018,7 +1037,7 @@ index 18af132..77e23e9 100644
  	Video.ResizeScreen(Video.Width, Video.Height);
  
  // #ifdef USE_WIN32
-@@ -524,6 +607,13 @@ void InitVideoSdl()
+@@ -524,6 +619,13 @@ void InitVideoSdl()
  	ColorYellow = Video.MapRGB(TheScreen->format, 252, 252, 0);
  
  	UI.MouseWarpPos.x = UI.MouseWarpPos.y = -1;
@@ -1032,7 +1051,7 @@ index 18af132..77e23e9 100644
  }
  
  /**
-@@ -561,6 +651,428 @@ static bool isTextInput(int key) {
+@@ -561,6 +663,518 @@ static bool isTextInput(int key) {
  	return key >= 32 && key <= 128 && !(KeyModifiers & (ModifierAlt | ModifierControl | ModifierSuper));
  }
  
@@ -1057,6 +1076,13 @@ index 18af132..77e23e9 100644
 +static constexpr float  kTouchDragThreshold = 0.025f; // fraction of the window
 +static constexpr Uint32 kTouchLongPressMs   = 500;    // hold this long with one
 +                                                      // finger -> right-click
++// [stratagus-ios patch] One-finger double-tap = double-left-click (select all
++// units of the same type). The engine's double-click detector resets if the
++// cursor moves between the two clicks, so two physical taps landing on slightly
++// different pixels (finger imprecision) never registered. We detect the
++// double-tap here and replay the second click at the FIRST tap's exact position.
++static constexpr Uint32 kTouchDoubleTapMs   = 300;    // == engine DoubleClickDelay
++static constexpr float  kTouchDoubleTapDist = 0.06f;  // generous same-spot window
 +
 +static int          TouchFingers = 0;        /// fingers currently down
 +static int          TouchMaxFingers = 0;     /// peak finger count this gesture
@@ -1069,6 +1095,9 @@ index 18af132..77e23e9 100644
 +static bool         TouchPanning = false;    /// two-finger pan active
 +static float        TouchPanLastX = 0, TouchPanLastY = 0;
 +static bool         TouchLongPressFired = false; /// long-press issued a right-click
++static Uint32       TouchLastTapMs = 0;       /// time of the previous 1-finger tap
++static float        TouchLastTapX = 0, TouchLastTapY = 0; /// its position (norm)
++static bool         TouchHadLastTap = false;  /// a tap is pending double-tap pairing
 +
 +// [stratagus-ios patch] Haptic feedback for touch gestures. Implemented in the
 +// iOS app shell (iOS_Haptic); a no-op on other touch targets / the simulator.
@@ -1174,6 +1203,12 @@ index 18af132..77e23e9 100644
 +				TouchMoved = false;
 +				TouchPanning = false;
 +				TouchLongPressFired = false;
++				// [stratagus-ios patch] In build-placement mode, snap the building
++				// outline to the finger immediately so the player can see where it
++				// will land before committing on release.
++				if (CursorBuilding) {
++					TouchPushMotion(TouchStartX, TouchStartY);
++				}
 +			} else {
 +				if (TouchFingers > TouchMaxFingers) {
 +					TouchMaxFingers = TouchFingers;
@@ -1226,6 +1261,14 @@ index 18af132..77e23e9 100644
 +			} else if (TouchFingers == 1 && event.tfinger.fingerId == TouchPrimaryId) {
 +				TouchCurX = event.tfinger.x;
 +				TouchCurY = event.tfinger.y;
++				// [stratagus-ios patch] Build-placement mode: dragging one finger
++				// moves the building outline (so valid/blocked tiles show) instead
++				// of starting a box-select. The building is committed on finger-up.
++				if (CursorBuilding) {
++					TouchMoved = true;
++					TouchPushMotion(event.tfinger.x, event.tfinger.y);
++					break;
++				}
 +				const float ddx = event.tfinger.x - TouchStartX;
 +				const float ddy = event.tfinger.y - TouchStartY;
 +				if (!TouchLeftDown && !TouchLongPressFired &&
@@ -1260,6 +1303,23 @@ index 18af132..77e23e9 100644
 +			if (TouchFingers <= 0) {
 +				TouchFingers = 0;
 +				const Uint32 dur = SDL_GetTicks() - TouchStartMs;
++
++				// [stratagus-ios patch] Build-placement: a one-finger gesture (tap
++				// or drag-then-release) commits the building at the finger's final
++				// position. Two-finger tap / long-press fall through to the normal
++				// right-click below, which cancels build mode in the engine.
++				if (CursorBuilding && TouchMaxFingers == 1 && !TouchLongPressFired) {
++					TouchPushMotion(event.tfinger.x, event.tfinger.y);
++					TouchPushButton(SDL_BUTTON_LEFT, true, event.tfinger.x, event.tfinger.y);
++					TouchPushButton(SDL_BUTTON_LEFT, false, event.tfinger.x, event.tfinger.y);
++					TouchHaptic(3); // placement confirmed
++					TouchHadLastTap = false;
++					TouchPanning = false;
++					TouchLongPressFired = false;
++					TouchMaxFingers = 0;
++					break;
++				}
++
 +				// A "tap" is a quick touch that didn't move, didn't become a
 +				// box-select drag, and didn't already fire a long-press.
 +				const bool wasTap = !TouchMoved && !TouchLeftDown &&
@@ -1276,14 +1336,40 @@ index 18af132..77e23e9 100644
 +						TouchPushKey(SDLK_ESCAPE);
 +#endif
 +						TouchHaptic(2);
-+					} else {
-+						// one finger  -> left click  (select / press a button)
-+						// two fingers -> right click (move / attack command)
-+						const Uint8 btn = (TouchMaxFingers == 2) ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
++					} else if (TouchMaxFingers == 2) {
++						// two-finger tap -> right click (move / attack / cancel)
 +						TouchPushMotion(TouchStartX, TouchStartY);
-+						TouchPushButton(btn, true, TouchStartX, TouchStartY);
-+						TouchPushButton(btn, false, TouchStartX, TouchStartY);
-+						TouchHaptic(btn == SDL_BUTTON_RIGHT ? 1 : 0);
++						TouchPushButton(SDL_BUTTON_RIGHT, true, TouchStartX, TouchStartY);
++						TouchPushButton(SDL_BUTTON_RIGHT, false, TouchStartX, TouchStartY);
++						TouchHaptic(1);
++					} else {
++						// one-finger tap -> left click (select). A quick second tap
++						// near the first is replayed at the FIRST tap's exact
++						// position, so the engine's double-click detector (which
++						// resets if the cursor moves between clicks) fires and
++						// selects all units of that type -- reliable despite the
++						// few-pixel scatter between two real finger taps.
++						float tapX = TouchStartX, tapY = TouchStartY;
++						const Uint32 nowMs = SDL_GetTicks();
++						const float dxt = TouchStartX - TouchLastTapX;
++						const float dyt = TouchStartY - TouchLastTapY;
++						const bool doubleTap = TouchHadLastTap
++						    && (nowMs - TouchLastTapMs) <= kTouchDoubleTapMs
++						    && std::sqrt(dxt * dxt + dyt * dyt) <= kTouchDoubleTapDist;
++						if (doubleTap) {
++							tapX = TouchLastTapX;   // snap onto the first tap
++							tapY = TouchLastTapY;
++							TouchHadLastTap = false; // consume
++						} else {
++							TouchLastTapMs = nowMs;
++							TouchLastTapX = TouchStartX;
++							TouchLastTapY = TouchStartY;
++							TouchHadLastTap = true;
++						}
++						TouchPushMotion(tapX, tapY);
++						TouchPushButton(SDL_BUTTON_LEFT, true, tapX, tapY);
++						TouchPushButton(SDL_BUTTON_LEFT, false, tapX, tapY);
++						TouchHaptic(0);
 +					}
 +				}
 +				TouchPanning = false;
@@ -1415,10 +1501,26 @@ index 18af132..77e23e9 100644
 +	                         dynamic_cast<gcn::TextBox *>(fw) != nullptr);
 +	bool wantKeyboard = textWidget || (KeyState == EKeyState::Input);
 +
++	static bool keyboardShown = (SDL_IsTextInputActive() == SDL_TRUE);
++
 +	static gcn::Widget *dismissedFor = nullptr; // field the user hid the kbd for
 +	if (ScreenKeyboardDismissRequested) {
 +		ScreenKeyboardDismissRequested = false;
 +		dismissedFor = textWidget ? fw : nullptr;
++		// [stratagus-ios patch] Force the keyboard down right now, even if our
++		// shown/hidden tracking has drifted out of sync with SDL.
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++		// Dismiss while SDL's hidden text field is still first responder, so we can
++		// finalize any in-progress (marked) text and resign it directly. SDL's own
++		// resignFirstResponder inside SDL_StopTextInput leaves the keyboard orphaned
++		// (still up, no first responder) once the user has typed, on iOS 27.
++		iOS_ForceDismissKeyboard();
++#endif
++		SDL_StopTextInput();
++		keyboardShown = false;
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++		gKbdRunLoopUntilMs = SDL_GetTicks() + 700; // let the teardown timers run
++#endif
 +	}
 +	if (fw != dismissedFor) {
 +		dismissedFor = nullptr; // focus moved -> forget the dismissal
@@ -1427,7 +1529,6 @@ index 18af132..77e23e9 100644
 +		wantKeyboard = false;
 +	}
 +
-+	static bool keyboardShown = (SDL_IsTextInputActive() == SDL_TRUE);
 +	if (wantKeyboard && !keyboardShown) {
 +		// [stratagus-ios patch] Tell SDL where the focused field is (in window
 +		// points) so its iOS keyboard handler lifts the game view enough to keep that
@@ -1454,14 +1555,22 @@ index 18af132..77e23e9 100644
 +	} else if (!wantKeyboard && keyboardShown) {
 +		SDL_StopTextInput();
 +		keyboardShown = false;
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++		gKbdRunLoopUntilMs = SDL_GetTicks() + 700; // let this teardown run too
++#endif
 +	}
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++	// Keep the per-frame run-loop window alive the whole time the keyboard is up
++	// (covers session establish right after show, and steady state).
++	if (keyboardShown) { gKbdRunLoopUntilMs = SDL_GetTicks() + 700; }
++#endif
 +}
 +#endif // STRATAGUS_TOUCH_INPUT
 +
  /**
  **  Handle interactive input event.
  **
-@@ -587,6 +1099,14 @@ static void SdlDoEvent(const EventCallback &callbacks, SDL_Event &event)
+@@ -587,6 +1201,14 @@ static void SdlDoEvent(const EventCallback &callbacks, SDL_Event &event)
  			InputMouseMove(callbacks, SDL_GetTicks(), event.motion.x, event.motion.y);
  			break;
  
@@ -1476,7 +1585,7 @@ index 18af132..77e23e9 100644
  		case SDL_MOUSEWHEEL:
  			{   // similar to Squeak, we fabricate Ctrl+Alt+PageUp/Down for wheel events
  				SDL_Keycode key = event.wheel.y > 0 ? SDLK_PAGEUP : SDLK_PAGEDOWN;
-@@ -754,6 +1274,13 @@ void WaitEventsOneFrame()
+@@ -754,6 +1376,28 @@ void WaitEventsOneFrame()
  	InputKeyTimeout(*GetCallbacks(), ticks);
  	CursorAnimate(ticks);
  
@@ -1485,6 +1594,21 @@ index 18af132..77e23e9 100644
 +	TouchUpdateLongPress(ticks);
 +	TouchUpdateScreenKeyboard();
 +	TouchUpdateOverlayVisibility();
++#endif
++
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++	// [stratagus-ios patch] While the soft keyboard is active or
++	// just dismissed, give the REAL run loop a few ms this frame. Our normal pump
++	// (SDL's UIKit_PumpEvents) drains run-loop SOURCES with a ~0 timeout and returns
++	// before the loop reaches the timer/observer phase -- so iOS's out-of-process
++	// keyboard (RemoteTextInput), whose session setup/teardown and Core Animation
++	// commits are timer/observer-driven, gets starved and desyncs (stale sessionID
++	// -> stuck keyboard). This window lets those fire, the way a normal app's
++	// continuous run loop would. Scoped to keyboard activity, so gameplay frames
++	// are never slowed.
++	if (SDL_GetTicks() < gKbdRunLoopUntilMs) {
++		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.003, false);
++	}
 +#endif
 +
  	int interrupts = Parameters::Instance.benchmark;

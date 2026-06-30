@@ -688,44 +688,50 @@ function BuildVideoOptionsMenu()
    local checkTexture
    local b
 
-   local videoDimensions = {
-      {640, 480},
-      {800, 480},
-      {720, 480},
-      {720, 576},
-      {800, 600},
-      {1024, 600},
-      {1024, 768},
-      {1152, 864},
-      {1280, 720},
-      {1280, 768},
-      {1280, 800},
-      {1280, 960},
-      {1280, 1024},
-      {1360, 768},
-      {1366, 768},
-      {1440, 900},
-      {1400, 1050},
-      {1600, 900},
-      {1600, 1200},
-      {1600, 1280},
-      {1680, 1050},
-      {1920, 1080},
-      {1920, 1200},
-      {1920, 1440},
-      {2560, 1600}
-   }
-   local videoModes = {}
-   for _, resolution in ipairs(videoDimensions) do
-      table.insert(videoModes, resolution)
-      if 3 * resolution[1] ~= 4 * resolution[2] then
-         table.insert(videoModes, {resolution[1], resolution[2], true})
-      end
+   -- [stratagus-ios] iPhone-centric resolution list, computed from the REAL
+   -- device window (GetWindowSize) so it is correct on any model. The game
+   -- renders at this *logical* size and the GPU upscales to the full native
+   -- screen, so the height is effectively a zoom level: a smaller height makes
+   -- units/UI bigger (touch-friendly), a larger height shows more map.
+   -- Entry layout: {logicalW, logicalH, keepMenuRatio, label}.
+   local winW, winH = 852, 393
+   if GetWindowSize then
+      local w, h = GetWindowSize()
+      if w and w > 0 and h and h > 0 then winW, winH = w, h end
    end
+   local aspect = winW / winH
+
+   -- Even width that exactly fills the screen at logical height h.
+   local function fillW(h)
+      local w = math.floor(h * aspect + 0.5)
+      return w - (w % 2)
+   end
+   -- Narrower width so the letterbox bars (height-limited fit) are at least
+   -- NOTCH points on each side, keeping the notch / Dynamic Island off the play
+   -- area when the surface is centered.
+   local NOTCH = 62
+   local function noNotchW(h)
+      local scale = winH / h
+      local w = math.floor((winW - 2 * NOTCH) / scale)
+      w = w - (w % 2)
+      local f = fillW(h)
+      if w > f then w = f end
+      if w < 640 then w = 640 end
+      return w
+   end
+
+   local videoModes = {
+      { fillW(480),    480, true, _("Fill screen") },
+      { noNotchW(480), 480, true, _("avoid notch") },
+      { fillW(600),    600, true, _("more map") },
+      { fillW(720),    720, true, _("max map") },
+      { 640,           480, true, _("classic 4:3") },
+   }
 
    local vlist = {}
    for i=1,table.getn(videoModes) do
-      vlist[i] = tostring(videoModes[i][1]) .. " x " .. tostring(videoModes[i][2]) .. ((videoModes[i][3] and (" (Keep ratio)")) or "")
+      vlist[i] = tostring(videoModes[i][1]) .. " x " .. tostring(videoModes[i][2])
+                 .. (videoModes[i][4] and (" (" .. videoModes[i][4] .. ")") or "")
    end
 
    menu:addLabel(wargus.Name .. " V" .. wargus.Version .. ", " .. wargus.Copyright, ((Video.Width - 640) / 2 + 320), (Video.Height - 90) + 18*4, Fonts["small"]) -- Copyright information.
@@ -734,6 +740,14 @@ function BuildVideoOptionsMenu()
    menu:addLabel(_("Video Resolution"), offx + 16, offy + 34 , Fonts["game"], false)
 
    videoList = menu:addImageListBox(offx + 16, offy + 50, 200, 7 * 26, vlist)
+
+   -- [stratagus-ios] Pre-select whichever entry matches the current resolution.
+   for i=1,table.getn(videoModes) do
+      if videoModes[i][1] == Video.Width and videoModes[i][2] == Video.Height then
+         videoList:setSelected(i - 1)
+         break
+      end
+   end
 
    local function cb(s)
       local i = videoList:getSelected() + 1

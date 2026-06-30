@@ -20,4 +20,11 @@
                    toDataDir:(NSString *)dataDir
                 errorMessage:(NSString **)errorMessage;
 
+/// Re-copy ONLY the bundled Lua/scripts into an already-populated data dir,
+/// without re-running wartool. Lets script changes shipped in a new app build
+/// take effect on the next launch (no full GoG re-extract). Cheap and safe to
+/// call every launch: scripts are small and always sourced from the bundle
+/// (this mirrors what the importer already does for the scripts folder).
++ (void)refreshBundledScriptsInDataDir:(NSString *)dataDir;
+
 @end
