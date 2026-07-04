@@ -450,7 +450,7 @@ index c1b0391..e4e3658 100644
  }
  
 diff --git a/src/network/network.cpp b/src/network/network.cpp
-index 9d8a9cf..c844cc4 100644
+index 9d8a9cf..60f8c13 100644
 --- a/src/network/network.cpp
 +++ b/src/network/network.cpp
 @@ -961,24 +961,42 @@ static void NetworkExecCommand_Sync(const CNetworkCommandQueue &ncq, int player)
@@ -545,6 +545,17 @@ index 9d8a9cf..c844cc4 100644
 +		}
  	} else {
  		NetworkGameInSync = true;
+ 	}
+@@ -1198,7 +1218,9 @@ static void CheckPlayerThatTimeOut(int hostIndex)
+ 	const int secs = (FrameCounter - lastFrame) / CyclesPerSecond;
+ 	// FIXME: display a menu while we wait
+ 	const int timeoutInS = CNetworkParameter::Instance.timeoutInS;
+-	if (3 <= secs && secs < timeoutInS && FrameCounter % CyclesPerSecond == 0) {
++	// [stratagus-ios patch] Throttle the "Waiting for player" notice to once every
++	// 7s (was once per second) so a lagging or dropped peer doesn't spam the chat.
++	if (3 <= secs && secs < timeoutInS && FrameCounter % (CyclesPerSecond * 7) == 0) {
+ 		SetMessage(_("Waiting for player \"%s\": %d:%02d"), Hosts[hostIndex].PlyName,
+ 				   (timeoutInS - secs) / 60, (timeoutInS - secs) % 60);
  	}
 diff --git a/src/network/online_service.cpp b/src/network/online_service.cpp
 index 31fa7a4..bfe59d0 100644
