@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- [stratagus-ios patch] Shown in the iOS local-network permission prompt the
+	     first time a multiplayer host/join touches the LAN. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Wargus uses your local network to host and find nearby multiplayer games.</string>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
