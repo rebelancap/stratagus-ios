@@ -8,6 +8,14 @@ on-screen keyboard, and saves visible in the Files app.
 
 Recommended method: [SideStore](https://sidestore.io)
 
+**Add the SideStore source** — Stratagus auto-updates when new versions ship:
+
+| Device | Source | Source URL |
+| --- | --- | --- |
+| iPhone / iPad | All ports | `https://raw.githubusercontent.com/rebelancap/all-ports/main/apps-ios.json` |
+
+In SideStore / AltStore: *Sources → **+** → paste the URL*, then install Stratagus.
+
 Other options:
 - AltStore
 - Sideloadly
